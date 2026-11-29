@@ -1118,7 +1118,8 @@ leaves that rendering alone. The static prefix holds nothing of the graph's
 position: the active state's instructions, edges and markers arrive per turn.
 `task` is withheld in every state.
 
-- **`promptCache`** marks the stable prefix so the provider serves it from cache.
+- **`promptCache`** marks the stable prefix so the provider serves it from cache,
+  and on Claude over an OpenAI-compatible endpoint the session's messages too.
   On by default. `{ enabled: false }`, `settings.prompt_cache`, or
   `ARCHMAX_PROMPT_CACHE=0` turn it off, except on `ChatAnthropic` and
   `ChatBedrockConverse`, which Deep Agents caches on its own. See

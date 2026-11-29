@@ -676,7 +676,8 @@ state enables none — the
 names (never values) of the variables set, and any enforced argument constraints. When the position
 is a terminal state other than the entry state and the turn arrived there in place, the block SHALL
 tell the model to call `archmax_reset` before answering a follow-up. The block SHALL never be part of
-the cacheable prefix.
+the static prefix: it follows the static block's breakpoint, so a change to it leaves the tools and
+the static prefix cached, while the session's messages after it are written to the cache again.
 
 #### Scenario: Follow-up in a terminal state is redirected
 
@@ -702,10 +703,21 @@ The middleware SHALL write the system message as content blocks — the static p
 volatile block — through the request's `systemMessage`. The strategy SHALL follow the model: a native
 Anthropic model uses LangChain's Anthropic caching middleware; a Bedrock Converse Claude or Nova
 model uses LangChain's Bedrock caching middleware; a Claude model over an OpenAI-compatible endpoint
-gets `cache_control: { type: "ephemeral", ttl }` on the static block and none on the volatile block;
-any other model gets no marker and no `warning`, because the providers that serve it — OpenAI,
-Gemini and OpenAI-compatible proxies — cache a stable prefix automatically, which the byte-identical
-static block already serves. Precedence SHALL
+gets `cache_control: { type: "ephemeral", ttl }` on the static block and none on the volatile block,
+and the same marker on two messages; any other model gets no marker and no `warning`, because the
+providers that serve it — OpenAI, Gemini and OpenAI-compatible proxies — cache a stable prefix
+automatically, which the byte-identical static block already serves. A call's strategy SHALL be
+that of the model in force for its state.
+
+On a Claude model over an OpenAI-compatible endpoint, the two marked messages SHALL be the request's
+last message and the human message that opened the turn: the last human message of the session's
+messages, found in the request by its id, and left out when the request does not carry it. On a
+turn's first call they are one message, marked once. Each marker SHALL go on the message's last
+non-empty text block or `image_url` block, and a message with neither SHALL stay unmarked. Every
+user and tool message SHALL be sent as content blocks, a string as one text block, marked or not.
+The markers SHALL be placed after the image reads add their messages and on the request only: the
+session's messages, its checkpoint and its events SHALL carry none, so a call carries at most three
+breakpoints. Precedence SHALL
 be the `promptCache` option, then `settings.prompt_cache`, then
 `ARCHMAX_PROMPT_CACHE`/`ARCHMAX_PROMPT_CACHE_TTL`, then the default (enabled, `5m`; `1h` accepted).
 The static block and the disclosed tool order SHALL be byte-identical across a session's model
@@ -723,11 +735,26 @@ volatile block — on every call, enabled or not.
 
 - **WHEN** the model id names Claude and the client is `ChatOpenAI`
 - **THEN** the static system block carries `cache_control` and the volatile block does not
+- **AND** the call's last message and the message that opened the turn carry it, and no other
+  message does
+
+#### Scenario: Each call reads what the call before it sent
+
+- **WHEN** a turn's second model call on Claude over an OpenAI-compatible endpoint follows a tool
+  result
+- **THEN** its messages up to the first call's last message are sent as the first call sent them,
+  apart from the markers, and the tool result, sent as a text block, carries the marker
+
+#### Scenario: The session keeps its messages unmarked
+
+- **WHEN** a session runs two turns of tool calls on Claude over an OpenAI-compatible endpoint
+- **THEN** no message of its transcript carries `cache_control`, and each tool result is kept as
+  the tool wrote it
 
 #### Scenario: A model with no marker mechanism is not warned about
 
 - **WHEN** the model is `ChatOpenAI` serving `gpt-5` with prompt caching enabled
-- **THEN** no system block carries `cache_control`
+- **THEN** no system block and no message carries `cache_control`
 - **AND** assembly emits no `warning` about prompt caching
 - **AND** the `prompt-shaping` event names the `unsupported` strategy
 

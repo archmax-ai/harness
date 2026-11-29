@@ -82,7 +82,7 @@ Deep Agents' own options keep their names: `model`, `tools`, `systemPrompt`,
 | `images` | Shows a vision model the images it reads with `read_file`. Off by default. |
 | `policyRules`, `sandboxRuntime` | Extra governance rules, and a custom sandbox runtime. |
 | `onEvent` | Receives the event stream, in place of the console subscriber. |
-| `promptCache` | `{ enabled, ttl: "5m" \| "1h" }`, on by default. |
+| `promptCache` | `{ enabled, ttl: "5m" \| "1h" }`, on by default. Caches the tools and the static prompt, and on Claude over an OpenAI-compatible endpoint the session's messages too. |
 | `pricing` | USD per million tokens by model id (`{ input, output, cacheRead, cacheWrite }`; `default` matches any id). Without it, usage reports tokens and no cost. |
 | `clock` | Pins "now" for cases. Not for production. |
 

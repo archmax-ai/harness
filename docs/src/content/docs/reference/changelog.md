@@ -9,6 +9,19 @@ Newest first. Each section says what changed and links to the guide that describ
 as it is today; the guides themselves describe only the present. Every release also has
 [GitHub release notes](https://github.com/archmax-ai/harness/releases) listing its pull requests.
 
+## 2.4.3
+
+A fix: Claude over an OpenAI-compatible endpoint caches the session's messages.
+
+- **The session's messages are cached, not only the static prefix.** On a `ChatOpenAI` serving
+  Claude (a LiteLLM proxy, OpenRouter), every model call used to read only the tools and the static
+  system block from the cache, and paid the full input rate for the earlier turns and the turn's
+  own tool calls and results. Each call now also marks its last message and the message that opened
+  the turn, so it reads what the call before it sent and writes only what is new. Every user and
+  tool message is sent as content blocks; the session's transcript stays unmarked. Nothing to
+  configure: `promptCache` and `ARCHMAX_PROMPT_CACHE` govern the new markers. See
+  [prompt caching](/guides/token-efficiency/#prompt-caching).
+
 ## 2.4.0
 
 One tool through several connections.
