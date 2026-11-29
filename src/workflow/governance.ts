@@ -57,7 +57,7 @@ import {
   type WorkflowToolCallRequest,
 } from "../core/deepagents.js";
 import {
-  cacheControl,
+  compatCacheMarker,
   DEFAULT_CACHE_TTL,
   modelIdOf,
   type CacheControlMarker,
@@ -550,7 +550,7 @@ export function createGovernance(ctx: GovernanceContext): Governance {
       request,
       staticPromptOf(request),
       volatileSection(request, workflowState, replyOnly),
-      strategy === "anthropic-compat" ? cacheControl(cacheTtl) : undefined,
+      compatCacheMarker(strategy, cacheTtl),
     );
 
     // The call's span, active around the handler so the provider's request nests

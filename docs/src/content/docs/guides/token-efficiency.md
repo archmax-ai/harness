@@ -60,8 +60,9 @@ rendered from something the runtime enforces:
 
 Layers 1-6 are handed to Deep Agents as `{ prefix, base: null }`. Its own base
 prompt ("You are a Deep Agent…", ~1,700 characters) is dropped: it is generic
-assistant guidance that contradicts layer 3. Layers 1-7 are the static, cacheable
-prefix. Layer 8 is never cached.
+assistant guidance that contradicts layer 3. Layers 1-7 are the static prefix,
+byte-identical for the whole session and cached on a breakpoint of its own. Layer 8
+comes after that breakpoint and is never part of it.
 
 **A model with a Deep Agents harness profile gets a suffix after layer 6.** Deep Agents keeps
 prompt suffixes for a few model ids (three Claude models and the `gpt-5.x-codex` family) and
@@ -78,10 +79,11 @@ local time follow when that zone is not UTC. Two things there are deliberate:
 - **Layer 8 carries it.** A timestamp in the cacheable prefix would differ
   on every call and cost the cache of every layer behind it.
 - **A ten-minute bucket.** "Volatile" has a price of its own. The provider's
-  cache key is a *prefix*, and LangChain's Anthropic and Bedrock caching
-  middlewares put their breakpoint on the last message. So a system block that
-  differs between two calls re-prices the whole transcript behind it, not just
-  its own ~40 tokens.
+  cache key is a *prefix*, and the session's messages are cached behind it:
+  LangChain's Anthropic and Bedrock caching middlewares, and the harness on Claude
+  over an OpenAI-compatible endpoint, put a breakpoint on the last message. So a
+  system block that differs between two calls re-prices the whole transcript
+  behind it, not just its own ~40 tokens.
 
   Quantising the clock makes the line byte-identical across every model call of a
   turn shorter than the bucket. It usually holds across two turns as well, close
@@ -197,7 +199,7 @@ provider mechanics wherever it has them**:
 | --- | --- |
 | `ChatAnthropic` | LangChain's `anthropicPromptCachingMiddleware` |
 | `ChatBedrockConverse` (Claude/Nova) | LangChain's `bedrockPromptCachingMiddleware` |
-| Claude over an OpenAI-compatible endpoint | Explicit `cache_control` on the static block (no LangChain built-in exists for this path) |
+| Claude over an OpenAI-compatible endpoint | Explicit `cache_control` on the static block, the call's last message and the turn's opening message (no LangChain built-in exists for this path) |
 | Anything else | No markers. OpenAI and Gemini do automatic prefix caching, which the stable prefix already serves. |
 
 **Deep Agents caches `ChatAnthropic` and `ChatBedrockConverse` on its own.** For those two
@@ -214,6 +216,22 @@ says:
 
 A turn that changes the volatile block therefore re-writes the system prefix on these clients.
 Calls within one state, where the volatile block holds still, read from cache as usual.
+
+**On Claude over an OpenAI-compatible endpoint the harness caches the session's messages too.**
+Every model call carries the same marker in three places, within Anthropic's limit of four:
+
+- the static block, so the tools and the static prefix are always a read point;
+- the call's last message, so each call reads everything the call before it sent, earlier turns
+  and this turn's tool calls and results included, and writes only what is new since;
+- the message that opened the turn, a read point at the same position on every call of the turn,
+  so the earlier turns stay cached even where a gateway drops a marker on a tool result.
+
+Every user and tool message goes out as content blocks, so a message is sent the same way on every
+call, marked or not. The markers are placed on the request only: the session's transcript, its
+checkpoints and its events never carry one. Since each call writes its new messages, the cache
+*write* rate now matters as much as the read rate. A call whose volatile block differs from the
+previous call's writes the messages again, and still reads the tools and the static prefix from
+the static block's marker.
 
 An unrecognized model never fails a session. It gets no markers and no
 `warning`; the `prompt-shaping` event names its strategy (`unsupported`). To
@@ -235,6 +253,10 @@ await createAgent({ promptCache: { enabled: true, ttl: "1h" } });
 
 Tool definitions sit at the front of the cached prefix, and per-state disclosure
 changes the tool list. So **entering a new state invalidates the cache**.
+
+The volatile block sits before the session's messages. Where the messages are cached, a call whose
+block changed writes them again: the next ten-minute clock bucket, a variable set, or a follow-up
+landing in the terminal state the run finished in, which adds its `archmax_reset` directive.
 
 That is deliberate. The dominant cost is the several model calls *within* a turn,
 where the tool set is constant, and governance-derived disclosure is worth more

@@ -64,16 +64,18 @@ import { createInterpreter } from "../sandbox/tools.js";
 import { createWorkflowInstrumentation, type StateModels } from "../workflow/middleware.js";
 import { resolveCodeScript, workflowPaths } from "../workflow/paths.js";
 import {
+  compatCacheMarker,
   createProviderCacheMiddleware,
   modelIdOf,
   NATIVE_CACHE_STRATEGIES,
   resolveCacheStrategy,
   resolvePromptCacheConfig,
+  threadCacheMiddleware,
   type PromptCacheStrategy,
 } from "../workflow/prompt-cache.js";
 import { renderWorkflowPrompt, stripHtmlComments } from "../workflow/render-prompt.js";
 import { describeMachineTopology } from "../workflow/session-artifacts.js";
-import { workflowStateSchema } from "../workflow/state.js";
+import { currentWorkflowState, workflowStateSchema } from "../workflow/state.js";
 import {
   createSubWorkflowDispatcher,
   SubWorkflowError,
@@ -606,8 +608,18 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
   });
 
   // Native Anthropic/Bedrock caching is LangChain's own middleware; the
-  // OpenAI-compatible Claude path is marked by the workflow instrumentation.
+  // OpenAI-compatible Claude path is marked by the runtime: the workflow
+  // instrumentation marks the static system block, and the thread cache marks the
+  // messages. Both ask the model in force for the call's state, by the same rule.
   const providerCacheMiddleware = createProviderCacheMiddleware(cacheStrategy, cacheConfig.ttl);
+  const threadCache = cacheConfig.enabled
+    ? threadCacheMiddleware((request) =>
+        compatCacheMarker(
+          stateModels.cacheStrategyFor(currentWorkflowState(request.state, target.entry)),
+          cacheConfig.ttl,
+        ),
+      )
+    : null;
 
   // The suspension site leads: it has to be the first middleware with an
   // `afterModel` hook, so its hook runs last after the model and the final
@@ -621,6 +633,8 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     // Inside the workflow's own, so a governed read is decided before either acts.
     ...fileReadMiddleware(ctx),
     ...(providerCacheMiddleware ? [providerCacheMiddleware] : []),
+    // After the image reads, so the thread's markers land on the messages as sent.
+    ...(threadCache ? [threadCache] : []),
     ...(params.middleware ?? []),
   ];
 

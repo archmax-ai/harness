@@ -76,8 +76,9 @@ and `tests.judge.model` arrives in the `env` the factory is handed. The roles ar
 ## Prompt caching
 
 The stable prompt prefix (tool schemas + static system prompt) is cached by the
-provider. A turn's repeated model calls then read that prefix from the cache,
-priced at the cache-read rate below. See
+provider, and on Claude the session's messages too. Each model call then reads
+from the cache what the calls before it sent, priced at the cache-read rate
+below, and writes what is new at the cache-write rate. See
 [Token efficiency and cost](/guides/token-efficiency/).
 
 | Variable | Description |
