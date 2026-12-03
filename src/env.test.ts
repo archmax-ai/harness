@@ -2,8 +2,15 @@ import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BaseCallbackHandler } from "@langchain/core/callbacks/base";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
-import { AIMessage, HumanMessage, ToolMessage, type BaseMessage } from "@langchain/core/messages";
+import {
+  AIMessage,
+  ChatMessage,
+  HumanMessage,
+  ToolMessage,
+  type BaseMessage,
+} from "@langchain/core/messages";
 import { runtimeNote } from "./core/messages.js";
 import {
   BUNDLED_AUTHORING_SKILL_DIR,
@@ -251,23 +258,40 @@ describe("createChatModel reasoning passback", () => {
     model: "model-x",
   };
 
-  /** Run one model call against a stubbed endpoint and return the request's messages. */
-  async function sentMessages(
+  type Json = Record<string, unknown>;
+
+  /**
+   * Run one model call against a stubbed endpoint that answers with `reply`: one
+   * whole message, or, when streaming, the deltas it is streamed as (a single
+   * `reply` is streamed as one delta). Returns the request's messages and the
+   * message the model returned.
+   */
+  async function call(
     messages: BaseMessage[],
     streaming: boolean,
-  ): Promise<Array<Record<string, unknown>>> {
-    let body: { messages: Array<Record<string, unknown>> } | undefined;
+    reply: Json | Json[] = { content: "ok" },
+    callbacks?: BaseCallbackHandler[],
+  ): Promise<{ sent: Json[]; message: BaseMessage }> {
+    const deltas = Array.isArray(reply) ? reply : [reply];
+    let body: { messages: Json[] } | undefined;
     const fetchStub = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
       if (!String(url).startsWith(env.apiBaseUrl)) throw new Error(`offline: ${String(url)}`);
       body = JSON.parse(String(init?.body));
       if (streaming) {
-        const sse = `data: ${JSON.stringify({ ...RAW_CHUNK, choices: [{ index: 0, delta: { role: "assistant", content: "ok" } }] })}\n\ndata: [DONE]\n\n`;
-        return new Response(sse, { headers: { "content-type": "text/event-stream" } });
+        const sse = deltas
+          .map((delta, i) => {
+            const d = i === 0 ? { role: "assistant", ...delta } : delta;
+            return `data: ${JSON.stringify({ ...RAW_CHUNK, choices: [{ index: 0, delta: d }] })}\n\n`;
+          })
+          .join("");
+        return new Response(`${sse}data: [DONE]\n\n`, {
+          headers: { "content-type": "text/event-stream" },
+        });
       }
       return Response.json({
         ...RAW_RESPONSE,
         choices: [
-          { index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" },
+          { index: 0, message: { role: "assistant", ...deltas[0] }, finish_reason: "stop" },
         ],
       });
     });
@@ -280,12 +304,18 @@ describe("createChatModel reasoning passback", () => {
           .completions,
         "getNumTokens",
       ).mockResolvedValue(1);
-      await model.invoke(messages);
+      const message = await model.invoke(messages, { callbacks });
+      return { sent: body!.messages, message };
     } finally {
       fetchStub.mockRestore();
     }
-    return body!.messages;
   }
+
+  async function sentMessages(messages: BaseMessage[], streaming: boolean): Promise<Json[]> {
+    return (await call(messages, streaming)).sent;
+  }
+
+  const assistantParams = (sent: Json[]): Json[] => sent.filter((m) => m.role === "assistant");
 
   const thinkingTurn = (): BaseMessage[] => [
     new HumanMessage("refund order 7"),
@@ -307,12 +337,203 @@ describe("createChatModel reasoning passback", () => {
     });
   }
 
+  const REASONING_FIELDS = ["reasoning_content", "reasoning_details", "thinking_blocks"];
+
   it("leaves a request with no reasoning anywhere untouched", async () => {
     const sent = await sentMessages(
       [new HumanMessage("hi"), new AIMessage("hello"), new HumanMessage("again")],
       false,
     );
-    expect(sent.some((m) => "reasoning_content" in m)).toBe(false);
+    expect(sent.some((m) => REASONING_FIELDS.some((field) => field in m))).toBe(false);
+  });
+
+  // Shapes recorded from a LiteLLM proxy; the encrypted blobs are shortened.
+  const ENCRYPTED = {
+    type: "reasoning.encrypted",
+    data: "gAAAAABrEUiaPBSBT_11D6r",
+    format: "azure-openai-responses-v1",
+    id: "rs_0813587c82e7ff07",
+    index: 0,
+  };
+  const REDACTED = { type: "redacted_thinking", data: "cnNuX2V5SmhiR2NpT2lKRlV6" };
+
+  /** The turn's next request after `message`: its tool call answered. */
+  const followUp = (message: BaseMessage): BaseMessage[] => [
+    new HumanMessage("which order ships first?"),
+    message,
+    new ToolMessage({ content: "2026-12-10", tool_call_id: "call_1" }),
+  ];
+  const TOOL_CALL = [
+    { id: "call_1", type: "function", function: { name: "get_order", arguments: "{}" } },
+  ];
+
+  describe("keeps each response's reasoning", () => {
+    for (const streaming of [false, true]) {
+      it(`moves OpenRouter's nested reasoning_details up and drops provider_specific_fields (streaming: ${streaming})`, async () => {
+        const { message } = await call([new HumanMessage("hi")], streaming, {
+          tool_calls: TOOL_CALL,
+          provider_specific_fields: { refusal: null, reasoning_details: [ENCRYPTED] },
+        });
+        expect(message.additional_kwargs.reasoning_details).toEqual([ENCRYPTED]);
+        expect(message.additional_kwargs).not.toHaveProperty("provider_specific_fields");
+      });
+
+      it(`keeps a top-level reasoning_details (streaming: ${streaming})`, async () => {
+        const { message } = await call([new HumanMessage("hi")], streaming, {
+          content: "ok",
+          reasoning_details: [ENCRYPTED],
+        });
+        expect(message.additional_kwargs.reasoning_details).toEqual([ENCRYPTED]);
+      });
+
+      it(`keeps Bedrock's thinking_blocks (streaming: ${streaming})`, async () => {
+        const { message } = await call([new HumanMessage("hi")], streaming, {
+          tool_calls: TOOL_CALL,
+          reasoning_content: "",
+          thinking_blocks: [REDACTED],
+          provider_specific_fields: {
+            reasoningContentBlocks: [{ redactedContent: REDACTED.data }],
+          },
+        });
+        expect(message.additional_kwargs.thinking_blocks).toEqual([REDACTED]);
+        expect(message.additional_kwargs).not.toHaveProperty("provider_specific_fields");
+      });
+
+      it(`sends the reasoning back on the turn's next request, byte for byte (streaming: ${streaming})`, async () => {
+        const first = await call([new HumanMessage("hi")], streaming, {
+          tool_calls: TOOL_CALL,
+          provider_specific_fields: { reasoning_details: [ENCRYPTED] },
+          thinking_blocks: [REDACTED],
+        });
+        const { sent } = await call(followUp(first.message), streaming);
+        const [assistant] = assistantParams(sent);
+        expect(assistant.reasoning_details).toEqual([ENCRYPTED]);
+        expect(assistant.thinking_blocks).toEqual([REDACTED]);
+        expect(assistant).not.toHaveProperty("provider_specific_fields");
+      });
+    }
+  });
+
+  describe("assembles streamed reasoning into the unstreamed value", () => {
+    const text = (chunk: string, withFormat: boolean): Json => ({
+      provider_specific_fields: {
+        reasoning_details: [
+          {
+            type: "reasoning.text",
+            text: chunk,
+            ...(withFormat ? { format: "openai-responses-v1" } : {}),
+            index: 0,
+          },
+        ],
+      },
+    });
+    const whole = {
+      type: "reasoning.text",
+      text: "Look both up, then compare.",
+      format: "openai-responses-v1",
+      index: 0,
+    };
+    const encrypted = { ...ENCRYPTED, index: 1 };
+
+    for (const formatOnEveryDelta of [true, false]) {
+      it(`one indexed item across deltas, format ${formatOnEveryDelta ? "on every delta" : "once"}`, async () => {
+        const { message } = await call([new HumanMessage("hi")], true, [
+          text("Look both up, ", true),
+          text("then compare.", formatOnEveryDelta),
+          { provider_specific_fields: { reasoning_details: [encrypted] } },
+          { tool_calls: [{ index: 0, ...TOOL_CALL[0] }] },
+        ]);
+        expect(message.additional_kwargs.reasoning_details).toEqual([whole, encrypted]);
+      });
+    }
+
+    it("blocks without an index are whole blocks, kept in order", async () => {
+      const second = { type: "redacted_thinking", data: "c2Vjb25k" };
+      const { message } = await call([new HumanMessage("hi")], true, [
+        { thinking_blocks: [REDACTED] },
+        { thinking_blocks: [second] },
+        { content: "ok" },
+      ]);
+      expect(message.additional_kwargs.thinking_blocks).toEqual([REDACTED, second]);
+    });
+
+    it("on the agent loop's path: a handler preferring streaming, as LangGraph's messages mode", async () => {
+      // With such a handler LangChain aggregates `_streamResponseChunks` itself
+      // instead of calling `_generate`.
+      class PrefersStreaming extends BaseCallbackHandler {
+        name = "prefers-streaming";
+        lc_prefer_streaming = true;
+      }
+      const { message } = await call(
+        [new HumanMessage("hi")],
+        true,
+        [text("Look both up, ", true), text("then compare.", true), { content: "ok" }],
+        [new PrefersStreaming()],
+      );
+      expect(message.additional_kwargs.reasoning_details).toEqual([whole]);
+    });
+  });
+
+  describe("sends each field back on every assistant turn", () => {
+    const reasoned = (kwargs: Json, id: string): AIMessage =>
+      new AIMessage({
+        content: "",
+        tool_calls: [{ id, name: "get_order", args: {} }],
+        additional_kwargs: kwargs,
+      });
+
+    it("empty on a model turn without reasoning and on a runtime note; absent when no turn has it", async () => {
+      const sent = await sentMessages(
+        [
+          new HumanMessage("which order ships first?"),
+          reasoned({ reasoning_details: [ENCRYPTED] }, "call_1"),
+          new ToolMessage({ content: "A-17", tool_call_id: "call_1" }),
+          reasoned({}, "call_2"),
+          new ToolMessage({ content: "B-42", tool_call_id: "call_2" }),
+          ...runtimeNote("decision", "[decision] lookup -> compare"),
+        ],
+        false,
+      );
+      const assistant = assistantParams(sent);
+      expect(assistant.map((m) => m.reasoning_details)).toEqual([[ENCRYPTED], [], []]);
+      expect(assistant.some((m) => "thinking_blocks" in m || "reasoning_content" in m)).toBe(false);
+    });
+
+    it("decides each field independently", async () => {
+      const sent = await sentMessages(
+        [
+          new HumanMessage("which order ships first?"),
+          reasoned({ thinking_blocks: [REDACTED] }, "call_1"),
+          new ToolMessage({ content: "A-17", tool_call_id: "call_1" }),
+          reasoned({ reasoning_details: [ENCRYPTED], reasoning_content: "compare" }, "call_2"),
+          new ToolMessage({ content: "B-42", tool_call_id: "call_2" }),
+        ],
+        false,
+      );
+      const assistant = assistantParams(sent);
+      expect(assistant.map((m) => m.thinking_blocks)).toEqual([[REDACTED], []]);
+      expect(assistant.map((m) => m.reasoning_details)).toEqual([[], [ENCRYPTED]]);
+      expect(assistant.map((m) => m.reasoning_content)).toEqual(["", "compare"]);
+    });
+
+    it("attaches nothing when the request's assistant turns can't be paired with the messages", async () => {
+      // A generic message with the assistant role is sent as an assistant turn
+      // but is no AI message: one param more than there are messages to pair.
+      const sent = await sentMessages(
+        [
+          new HumanMessage("which order ships first?"),
+          new ChatMessage("checking", "assistant"),
+          reasoned(
+            { reasoning_content: "x", reasoning_details: [ENCRYPTED], thinking_blocks: [REDACTED] },
+            "call_1",
+          ),
+          new ToolMessage({ content: "A-17", tool_call_id: "call_1" }),
+        ],
+        false,
+      );
+      expect(assistantParams(sent)).toHaveLength(2);
+      expect(sent.some((m) => REASONING_FIELDS.some((field) => field in m))).toBe(false);
+    });
   });
 });
 

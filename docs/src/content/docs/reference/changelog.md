@@ -9,6 +9,18 @@ Newest first. Each section says what changed and links to the guide that describ
 as it is today; the guides themselves describe only the present. Every release also has
 [GitHub release notes](https://github.com/archmax-ai/harness/releases) listing its pull requests.
 
+## 2.4.5
+
+A fix: the model's reasoning reaches its next call on OpenRouter and Bedrock too.
+
+- **Reasoning is kept in every field an endpoint returns it in.** The env-configured model used to
+  send back only `reasoning_content`. It dropped OpenRouter's encrypted `reasoning_details` and
+  Bedrock's `thinking_blocks` when it read a response, so each later call of a tool loop started
+  without the model's reasoning, and the endpoint raised no error. Both are now kept, streamed or
+  not, and sent back on their assistant turn exactly as received, with an empty value on turns
+  without reasoning. Nothing to configure. On LiteLLM up to v1.102.1, Bedrock reasoning is still
+  lost on the proxy. See [reasoning](/reference/configuration/#reasoning).
+
 ## 2.4.3
 
 A fix: Claude over an OpenAI-compatible endpoint caches the session's messages.

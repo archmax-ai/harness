@@ -36,6 +36,31 @@ is built under the hood):
 | `ARCHMAX_MAX_TOKENS` | no | Max output tokens |
 | `ARCHMAX_STREAMING` | no | Model response streaming (default `1`). Controls the granularity of `agent-text-delta` events: chunk-by-chunk when on, one whole-message delta per response when off. The events themselves always flow. Set `0` for OpenAI-compatible endpoints that misbehave under SSE. `invoke` results are identical either way. |
 
+### Reasoning
+
+When the model reasons, the endpoint returns its reasoning with the reply, and the model needs it
+back on the turn's later calls. The env-configured model keeps it from each response and sends it
+back on the assistant turn it came with, unchanged. It does this in whichever of three fields the
+endpoint uses:
+
+| Field | Returned by |
+| --- | --- |
+| `reasoning_content` | DeepSeek in thinking mode, and LiteLLM. A thinking-mode endpoint refuses a follow-up call without it. |
+| `reasoning_details` | OpenRouter (encrypted). LiteLLM nests it under `provider_specific_fields`; the runtime sends it back top-level, the only place the endpoint reads it. |
+| `thinking_blocks` | Bedrock and Anthropic models through LiteLLM (`thinking`, `redacted_thinking`). |
+
+A streamed reply's reasoning is put back together into what the unstreamed reply would carry. Once
+any assistant turn in a request carries a field, every assistant turn does: an empty one (`""` or
+`[]`) where the model didn't reason, as on the runtime's own notes. A request without reasoning goes
+out as before.
+
+There is no setting to turn this off. Resent reasoning is billed as input on every later call, so to
+save those tokens, turn reasoning off for the model. A model you pass to `createAgent` yourself
+(`model`, `modelFactory`) is sent as you built it.
+
+LiteLLM up to v1.102.1 never forwards Bedrock's `thinking_blocks` to Bedrock, so on those versions
+Bedrock reasoning is lost on the proxy, whatever the client sends.
+
 
 ### Which model a turn runs on
 
