@@ -44,6 +44,10 @@ and a single state overrides that with its own `model:`. Either way it is an id,
 the same endpoint and credentials. So a mechanical state can run on a small model while the state
 whose output a person reads runs on a capable one.
 
+When the model reasons, its reasoning (`reasoning_content`, `reasoning_details` or
+`thinking_blocks`) is sent back on the turn's later calls to the same model id, and is billed as
+input each time. It is dropped when a state switches to another model id.
+
 See [configuration](https://harness.archmax.ai/reference/configuration/) for
 every variable.
 

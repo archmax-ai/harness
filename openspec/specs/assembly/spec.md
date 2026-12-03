@@ -404,7 +404,15 @@ empty value (`""` for `reasoning_content`, `[]` for the other two) on a turn wit
 runtime note, or a model turn that spent none. The three fields SHALL be decided independently.
 When the request's assistant turns cannot be paired one-to-one with the session's assistant
 messages, no reasoning SHALL be attached rather than any attached to the wrong turn. A request with
-no reasoning anywhere SHALL go out unchanged. There SHALL be no option to turn this off.
+no reasoning anywhere SHALL go out unchanged. Reasoning SHALL be sent back only to the model id
+that returned it; an assistant message's reasoning from another model id SHALL be treated as no
+reasoning. There SHALL be no option to turn this off.
+
+#### Scenario: Reasoning is not sent to another model
+
+- **WHEN** a response from one model id carries reasoning, and the next request on that transcript
+  goes to a different model id
+- **THEN** that request carries none of the three fields
 
 #### Scenario: Factory supplies every model
 

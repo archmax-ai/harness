@@ -242,12 +242,22 @@ const REASONING_FIELD_NAMES = Object.keys(REASONING_FIELDS) as ReasoningField[];
 type BlockField = "reasoning_details" | "thinking_blocks";
 type Blocks = Partial<Record<BlockField, unknown[]>>;
 
+/**
+ * The `additional_kwargs` key naming the model id a message's reasoning came
+ * from. Reasoning is sent back to that model only: another model rejects a
+ * foreign signature or drops a foreign blob. A message without it (checkpointed
+ * before the key existed, or built by hand) is sent back to any model.
+ */
+const REASONING_MODEL = "archmax_reasoning_model";
+
 /** One model call's reasoning: what its messages carry, and what its stream has returned. */
 interface CallReasoning {
   /** Per field, each assistant message's reasoning in order (`undefined`: none). */
   sent: Record<ReasoningField, unknown[]>;
   /** The block fields the call's stream returned so far, assembled. */
   streamed: Blocks;
+  /** Whether the call's stream returned a non-empty `reasoning_content`. */
+  reasoned: boolean;
 }
 
 /**
@@ -273,6 +283,7 @@ function withReasoningPassback(completions: ChatOpenAICompletions): ChatOpenAICo
   // one model (sub-runs share it) apart, and collects what a stream returns.
   const calls = new AsyncLocalStorage<CallReasoning>();
   const seam = completions as unknown as Record<string, unknown>;
+  const modelId = (): unknown => seam.model;
 
   // `_generate` serves an unstreamed call, and a streamed one through
   // `_streamResponseChunks`, which the agent loop also drives directly
@@ -285,14 +296,18 @@ function withReasoningPassback(completions: ChatOpenAICompletions): ChatOpenAICo
     if (typeof method !== "function") continue;
     const original = method as (messages: unknown[], ...rest: unknown[]) => unknown;
     seam[entry] = (messages: unknown[], ...rest: unknown[]): unknown => {
-      const store: CallReasoning = { sent: assistantReasoning(messages), streamed: {} };
+      const store: CallReasoning = {
+        sent: assistantReasoning(messages, modelId()),
+        streamed: {},
+        reasoned: false,
+      };
       const result = calls.run(store, () => original.call(completions, messages, ...rest));
       if (!isAsyncIterator(result)) return result;
       // The streaming entries are async generators: their body runs on each
       // `next()`, outside the call that made them, so each step re-enters the store.
       const steps = stepsWithin(calls, store, result);
       return entry === "_streamResponseChunks"
-        ? withStreamedReasoning(steps, store, rest[0])
+        ? withStreamedReasoning(steps, store, rest[0], modelId())
         : steps;
     };
   }
@@ -307,9 +322,11 @@ function withReasoningPassback(completions: ChatOpenAICompletions): ChatOpenAICo
       const converted = original.call(completions, message, ...rest);
       const kwargs = (converted as { additional_kwargs?: Record<string, unknown> })
         ?.additional_kwargs;
-      if (kwargs)
+      if (kwargs) {
         for (const [field, blocks] of Object.entries(responseBlocks(message)))
           kwargs[field] ??= blocks;
+        if (hasReasoning(kwargs)) kwargs[REASONING_MODEL] = modelId();
+      }
       return converted;
     };
   }
@@ -326,7 +343,7 @@ function withReasoningPassback(completions: ChatOpenAICompletions): ChatOpenAICo
         BlockField,
         unknown[],
       ][]) {
-        if (store) store.streamed[field] = assembleBlocks(store.streamed[field] ?? [], blocks);
+        if (store) assembleBlocks((store.streamed[field] ??= []), blocks);
       }
       // The block fields stay off the chunks, whoever put them there: LangChain's
       // chunk merge doubles a string an endpoint repeats on every delta (`format`)
@@ -334,8 +351,10 @@ function withReasoningPassback(completions: ChatOpenAICompletions): ChatOpenAICo
       // them once, assembled.
       const chunk = original.call(completions, delta, ...rest);
       const kwargs = (chunk as { additional_kwargs?: Record<string, unknown> })?.additional_kwargs;
-      if (kwargs)
+      if (kwargs) {
         for (const field of ["reasoning_details", "thinking_blocks"]) delete kwargs[field];
+        if (store && hasReasoning(kwargs)) store.reasoned = true;
+      }
       return chunk;
     };
   }
@@ -376,79 +395,108 @@ async function* stepsWithin<T>(
   }
 }
 
-/** A stream's chunks, then one chunk carrying the block fields it returned, assembled. */
+/**
+ * A stream's chunks, then, if it reasoned, one chunk carrying the block fields
+ * it returned, assembled, and the model the reasoning came from.
+ */
 async function* withStreamedReasoning(
   chunks: AsyncGenerator<unknown>,
   store: CallReasoning,
   options: unknown,
+  model: unknown,
 ): AsyncGenerator<unknown> {
   yield* chunks;
   if ((options as { signal?: AbortSignal } | undefined)?.signal?.aborted) return;
-  if (Object.keys(store.streamed).length === 0) return;
+  if (Object.keys(store.streamed).length === 0 && !store.reasoned) return;
   yield new ChatGenerationChunk({
     text: "",
-    message: new AIMessageChunk({ content: "", additional_kwargs: { ...store.streamed } }),
+    message: new AIMessageChunk({
+      content: "",
+      additional_kwargs: { ...store.streamed, [REASONING_MODEL]: model },
+    }),
+  });
+}
+
+/** Whether `kwargs` hold any reasoning: a non-empty `reasoning_content` or block list. */
+function hasReasoning(kwargs: Record<string, unknown>): boolean {
+  return REASONING_FIELD_NAMES.some((field) => {
+    const value = kwargs[field];
+    return (typeof value === "string" || Array.isArray(value)) && value.length > 0;
   });
 }
 
 /** The block fields a response message or delta carries, each a non-empty list. */
 function responseBlocks(payload: Record<string, unknown> | null | undefined): Blocks {
   const nested = payload?.provider_specific_fields as Record<string, unknown> | null | undefined;
+  const nonEmpty = (blocks: unknown): unknown[] | undefined =>
+    Array.isArray(blocks) && blocks.length > 0 ? blocks : undefined;
   const found = {
-    reasoning_details: payload?.reasoning_details ?? nested?.reasoning_details,
-    thinking_blocks: payload?.thinking_blocks,
+    reasoning_details: nonEmpty(payload?.reasoning_details) ?? nonEmpty(nested?.reasoning_details),
+    thinking_blocks: nonEmpty(payload?.thinking_blocks),
   };
-  return Object.fromEntries(
-    Object.entries(found).filter(([, blocks]) => Array.isArray(blocks) && blocks.length > 0),
-  );
+  return Object.fromEntries(Object.entries(found).filter(([, blocks]) => blocks));
 }
 
-/** A block's fields that a stream delivers in pieces; every other field comes whole. */
-const STREAMED_TEXT = new Set(["text", "thinking", "summary"]);
+/**
+ * A block's fields that a stream may deliver in pieces; every other field
+ * (`type`, `format`, `index`, `id`) comes whole, or repeated whole.
+ */
+const STREAMED_PIECES = new Set(["text", "thinking", "summary", "data", "signature"]);
 
 /**
- * `blocks` with one delta's `incoming` added. A block with an `index` continues
- * the block at that index: its text appended, every other field kept from the
- * first delta that had it. A block without one is whole, and is appended.
+ * Add one delta's `incoming` blocks to `assembled`, in place. A block continues
+ * the block it is a piece of: the one at its `index`, or, without an `index`,
+ * an unsigned `thinking` block it follows (LiteLLM streams Claude's thinking as
+ * one indexless block per delta, the signature last). Its pieces are appended,
+ * every other field kept from the first delta that had it. Any other block is
+ * whole, and is appended.
  */
-function assembleBlocks(blocks: unknown[], incoming: unknown[]): unknown[] {
-  const assembled = [...blocks];
+function assembleBlocks(assembled: unknown[], incoming: unknown[]): void {
   for (const block of incoming) {
     if (!isRecord(block)) {
       assembled.push(block);
       continue;
     }
-    const at =
-      block.index === undefined
-        ? -1
-        : assembled.findIndex((b) => isRecord(b) && b.index === block.index);
-    if (at === -1) {
+    const last = assembled.at(-1);
+    const target =
+      block.index !== undefined
+        ? assembled.find((b) => isRecord(b) && b.index === block.index)
+        : block.type === "thinking" && isRecord(last) && last.type === "thinking" && !last.signature
+          ? last
+          : undefined;
+    if (!isRecord(target)) {
       assembled.push({ ...block });
       continue;
     }
-    const merged = { ...(assembled[at] as Record<string, unknown>) };
     for (const [key, value] of Object.entries(block)) {
-      const current = merged[key];
-      if (STREAMED_TEXT.has(key) && typeof current === "string" && typeof value === "string") {
-        merged[key] = current + value;
+      const current = target[key];
+      if (STREAMED_PIECES.has(key) && typeof current === "string" && typeof value === "string") {
+        target[key] = current + value;
       } else if (current === undefined || current === null || current === "") {
-        merged[key] = value;
+        target[key] = value;
       }
     }
-    assembled[at] = merged;
   }
-  return assembled;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Per field, each assistant message's reasoning, in order. */
-function assistantReasoning(messages: unknown[]): Record<ReasoningField, unknown[]> {
+/**
+ * Per field, each assistant message's reasoning, in order; none for a message
+ * whose reasoning came from another model than `model`.
+ */
+function assistantReasoning(
+  messages: unknown[],
+  model: unknown,
+): Record<ReasoningField, unknown[]> {
   const kwargs = messages.flatMap((message) => {
     const m = message as { getType?: () => string; additional_kwargs?: Record<string, unknown> };
-    return m?.getType?.() === "ai" ? [m.additional_kwargs ?? {}] : [];
+    if (m?.getType?.() !== "ai") return [];
+    const k = m.additional_kwargs ?? {};
+    const from = k[REASONING_MODEL];
+    return [from === undefined || from === model ? k : {}];
   });
   return Object.fromEntries(
     REASONING_FIELD_NAMES.map((field) => [field, kwargs.map((k) => carried(field, k[field]))]),

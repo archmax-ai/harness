@@ -18,7 +18,7 @@ A fix: the model's reasoning reaches its next call on OpenRouter and Bedrock too
   Bedrock's `thinking_blocks` when it read a response, so each later call of a tool loop started
   without the model's reasoning, and the endpoint raised no error. Both are now kept, streamed or
   not, and sent back on their assistant turn exactly as received, with an empty value on turns
-  without reasoning. Nothing to configure. On LiteLLM up to v1.102.1, Bedrock reasoning is still
+  without reasoning, and only to the model that produced them. Nothing to configure. On LiteLLM up to v1.102.1, Bedrock reasoning is still
   lost on the proxy. See [reasoning](/reference/configuration/#reasoning).
 
 ## 2.4.3

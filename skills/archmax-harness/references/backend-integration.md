@@ -97,6 +97,11 @@ By default the model comes from the environment, for any OpenAI-compatible endpo
 `ARCHMAX_TEMPERATURE`, `ARCHMAX_MAX_TOKENS` and `ARCHMAX_STREAMING`. They are read from
 the workspace's `.env`, and the process environment wins.
 
+The env-configured model sends the model's reasoning back on each later call of a turn, in
+whichever field the endpoint returned it (`reasoning_content`, `reasoning_details`,
+`thinking_blocks`), and only to the model id that produced it. Resent reasoning is billed as
+input; to save it, turn reasoning off for the model. A model you pass yourself is sent as built.
+
 Pass `model` to use your own instance; it then outranks every model id a spec declares.
 Pass `modelFactory` instead to honour those ids, and to put grader states on their own
 model, as the service below does.

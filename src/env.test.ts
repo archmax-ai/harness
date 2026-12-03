@@ -271,6 +271,7 @@ describe("createChatModel reasoning passback", () => {
     streaming: boolean,
     reply: Json | Json[] = { content: "ok" },
     callbacks?: BaseCallbackHandler[],
+    model = env.model,
   ): Promise<{ sent: Json[]; message: BaseMessage }> {
     const deltas = Array.isArray(reply) ? reply : [reply];
     let body: { messages: Json[] } | undefined;
@@ -296,15 +297,15 @@ describe("createChatModel reasoning passback", () => {
       });
     });
     try {
-      const model = createChatModel({ ...env, streaming });
+      const chat = createChatModel({ ...env, model, streaming });
       // A streamed call estimates its tokens, which would fetch a tokenizer (and
       // retry with backoff) through the stub.
       vi.spyOn(
-        (model as unknown as { completions: { getNumTokens(text: unknown): Promise<number> } })
+        (chat as unknown as { completions: { getNumTokens(text: unknown): Promise<number> } })
           .completions,
         "getNumTokens",
       ).mockResolvedValue(1);
-      const message = await model.invoke(messages, { callbacks });
+      const message = await chat.invoke(messages, { callbacks });
       return { sent: body!.messages, message };
     } finally {
       fetchStub.mockRestore();
@@ -338,6 +339,8 @@ describe("createChatModel reasoning passback", () => {
   }
 
   const REASONING_FIELDS = ["reasoning_content", "reasoning_details", "thinking_blocks"];
+  const sentFields = (sent: Json[]): boolean =>
+    sent.some((m) => REASONING_FIELDS.some((field) => field in m));
 
   it("leaves a request with no reasoning anywhere untouched", async () => {
     const sent = await sentMessages(
@@ -376,6 +379,38 @@ describe("createChatModel reasoning passback", () => {
         });
         expect(message.additional_kwargs.reasoning_details).toEqual([ENCRYPTED]);
         expect(message.additional_kwargs).not.toHaveProperty("provider_specific_fields");
+      });
+
+      it(`reads the nested reasoning_details under an empty top-level one (streaming: ${streaming})`, async () => {
+        const { message } = await call([new HumanMessage("hi")], streaming, {
+          content: "ok",
+          reasoning_details: [],
+          provider_specific_fields: { reasoning_details: [ENCRYPTED] },
+        });
+        expect(message.additional_kwargs.reasoning_details).toEqual([ENCRYPTED]);
+      });
+
+      it(`sends reasoning back to the model it came from only (streaming: ${streaming})`, async () => {
+        const first = await call([new HumanMessage("hi")], streaming, {
+          tool_calls: TOOL_CALL,
+          reasoning_content: "look it up",
+          reasoning_details: [ENCRYPTED],
+          thinking_blocks: [REDACTED],
+        });
+        const same = await call(followUp(first.message), streaming);
+        expect(assistantParams(same.sent)[0]).toMatchObject({
+          reasoning_content: "look it up",
+          reasoning_details: [ENCRYPTED],
+          thinking_blocks: [REDACTED],
+        });
+        const other = await call(
+          followUp(first.message),
+          streaming,
+          undefined,
+          undefined,
+          "model-y",
+        );
+        expect(sentFields(other.sent)).toBe(false);
       });
 
       it(`keeps a top-level reasoning_details (streaming: ${streaming})`, async () => {
@@ -455,6 +490,38 @@ describe("createChatModel reasoning passback", () => {
         { content: "ok" },
       ]);
       expect(message.additional_kwargs.thinking_blocks).toEqual([REDACTED, second]);
+    });
+
+    it("joins LiteLLM's indexless thinking deltas into one block per signature", async () => {
+      const thinking = (chunk: string, signature = ""): Json => ({
+        thinking_blocks: [{ type: "thinking", thinking: chunk, signature }],
+      });
+      const { message } = await call([new HumanMessage("hi")], true, [
+        thinking("Look both "),
+        thinking("up."),
+        thinking("", "EqQB"),
+        { thinking_blocks: [REDACTED] },
+        thinking("Then compare."),
+        thinking("", "EqQC"),
+        { content: "ok" },
+      ]);
+      expect(message.additional_kwargs.thinking_blocks).toEqual([
+        { type: "thinking", thinking: "Look both up.", signature: "EqQB" },
+        REDACTED,
+        { type: "thinking", thinking: "Then compare.", signature: "EqQC" },
+      ]);
+    });
+
+    it("joins an indexed item's data sent in pieces", async () => {
+      const piece = (data: string): Json => ({
+        provider_specific_fields: { reasoning_details: [{ ...ENCRYPTED, data }] },
+      });
+      const { message } = await call([new HumanMessage("hi")], true, [
+        piece("gAAAAABrEUia"),
+        piece("PBSBT_11D6r"),
+        { content: "ok" },
+      ]);
+      expect(message.additional_kwargs.reasoning_details).toEqual([ENCRYPTED]);
     });
 
     it("on the agent loop's path: a handler preferring streaming, as LangGraph's messages mode", async () => {

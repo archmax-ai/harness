@@ -54,6 +54,10 @@ any assistant turn in a request carries a field, every assistant turn does: an e
 `[]`) where the model didn't reason, as on the runtime's own notes. A request without reasoning goes
 out as before.
 
+Reasoning goes back only to the model that produced it. When a session moves to a state with a
+different model id, the earlier model's reasoning is dropped from the new model's requests: another
+model would reject its signature or ignore it.
+
 There is no setting to turn this off. Resent reasoning is billed as input on every later call, so to
 save those tokens, turn reasoning off for the model. A model you pass to `createAgent` yourself
 (`model`, `modelFactory`) is sent as you built it.
