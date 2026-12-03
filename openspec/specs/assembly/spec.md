@@ -393,6 +393,27 @@ A grader state's model SHALL be resolved once per composition, however many time
 
 `createChatModel` SHALL read a response naming no role, or a role the chat-completions protocol does not define for another turn, as the assistant's, on both the streaming-delta and the whole-message conversion seams.
 
+`createChatModel` SHALL keep the model's reasoning from every response and send it back. It SHALL
+keep, on the assistant message, `reasoning_content`, `reasoning_details` (top-level, or nested under
+`provider_specific_fields`) and `thinking_blocks`, whether the response is streamed or not, and a
+streamed response's reasoning SHALL be assembled into the value the same response would carry
+unstreamed: no field repeated across deltas doubled, no item split in two. On every request it
+SHALL send each of the three fields top-level on the assistant turn that received it, unchanged.
+Once any assistant turn in a request carries a field, every assistant turn SHALL carry it, with an
+empty value (`""` for `reasoning_content`, `[]` for the other two) on a turn without reasoning: a
+runtime note, or a model turn that spent none. The three fields SHALL be decided independently.
+When the request's assistant turns cannot be paired one-to-one with the session's assistant
+messages, no reasoning SHALL be attached rather than any attached to the wrong turn. A request with
+no reasoning anywhere SHALL go out unchanged. Reasoning SHALL be sent back only to the model id
+that returned it; an assistant message's reasoning from another model id SHALL be treated as no
+reasoning. There SHALL be no option to turn this off.
+
+#### Scenario: Reasoning is not sent to another model
+
+- **WHEN** a response from one model id carries reasoning, and the next request on that transcript
+  goes to a different model id
+- **THEN** that request carries none of the three fields
+
 #### Scenario: Factory supplies every model
 
 - **WHEN** `modelFactory` is supplied and no `ARCHMAX_*` variable is set
@@ -440,6 +461,42 @@ A grader state's model SHALL be resolved once per composition, however many time
 
 - **WHEN** `ARCHMAX_MODEL` is set in the process environment and `.env` names another
 - **THEN** the process value is used
+
+#### Scenario: OpenRouter reasoning reaches the model again
+
+- **WHEN** a response carries `provider_specific_fields.reasoning_details` and the turn's next model
+  call follows a tool result
+- **THEN** that call's request carries the same `reasoning_details` top-level on the assistant turn,
+  byte for byte
+
+#### Scenario: Bedrock thinking blocks are sent back
+
+- **WHEN** a response carries `thinking_blocks` with a `redacted_thinking` block
+- **THEN** the next request carries the same `thinking_blocks` on that assistant turn, byte for byte
+
+#### Scenario: A streamed response keeps its reasoning whole
+
+- **WHEN** a streamed response delivers a `reasoning_details` item across several deltas, each
+  repeating the item's `format` and `index`
+- **THEN** the assistant message holds one item, its `format` once and its text assembled in order,
+  and the next request sends that item
+
+#### Scenario: Turns without reasoning carry an empty value
+
+- **WHEN** a request holds an assistant turn with `reasoning_details`, a later model turn without
+  any, and a runtime note
+- **THEN** the turn without reasoning and the note each carry `reasoning_details: []`, and neither
+  carries `thinking_blocks`, which no turn in the request has
+
+#### Scenario: Unpaired assistant turns get no reasoning
+
+- **WHEN** the request's assistant turns outnumber the session's assistant messages
+- **THEN** no assistant turn in the request carries any of the three fields
+
+#### Scenario: A request without reasoning is unchanged
+
+- **WHEN** no assistant message in the session carries reasoning
+- **THEN** the request carries none of the three fields
 
 ### Requirement: The model a turn runs on follows the state in force
 

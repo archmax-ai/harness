@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import { AIMessageChunk } from "@langchain/core/messages";
+import { ChatGenerationChunk } from "@langchain/core/outputs";
 import { ChatOpenAI, ChatOpenAICompletions } from "@langchain/openai";
 import dotenv from "dotenv";
 import { DEFAULT_PRICING_KEY, type ModelPricing, type PricingTable } from "./core/usage.js";
@@ -218,37 +220,142 @@ function withAssistantRoleDefault(completions: ChatOpenAICompletions): ChatOpenA
 }
 
 /**
- * Send each assistant turn's `reasoning_content` back to the provider.
+ * The reasoning fields an OpenAI-compatible endpoint may return, each with the
+ * value an assistant turn without reasoning is sent:
  *
- * A thinking-mode endpoint (DeepSeek, and others on its protocol) returns the
- * model's reasoning as `reasoning_content`, which `@langchain/openai` keeps in
- * `additional_kwargs` — and then leaves out of the next request, so the endpoint
- * refuses it: "The reasoning_content in the thinking mode must be passed back".
+ * - `reasoning_content`: DeepSeek and others on its protocol (a thinking-mode
+ *   endpoint refuses a follow-up without it), and LiteLLM.
+ * - `reasoning_details`: OpenRouter's, encrypted. LiteLLM nests it under
+ *   `provider_specific_fields`; the endpoint reads it back top-level only.
+ * - `thinking_blocks`: Bedrock's and Anthropic's through LiteLLM (`thinking`,
+ *   `redacted_thinking`).
+ */
+const REASONING_FIELDS = {
+  reasoning_content: "",
+  reasoning_details: [],
+  thinking_blocks: [],
+} as const;
+type ReasoningField = keyof typeof REASONING_FIELDS;
+const REASONING_FIELD_NAMES = Object.keys(REASONING_FIELDS) as ReasoningField[];
+
+/** The block-list fields, which `@langchain/openai` drops from a response. */
+type BlockField = "reasoning_details" | "thinking_blocks";
+type Blocks = Partial<Record<BlockField, unknown[]>>;
+
+/**
+ * The `additional_kwargs` key naming the model id a message's reasoning came
+ * from. Reasoning is sent back to that model only: another model rejects a
+ * foreign signature or drops a foreign blob. A message without it (checkpointed
+ * before the key existed, or built by hand) is sent back to any model.
+ */
+const REASONING_MODEL = "archmax_reasoning_model";
+
+/** One model call's reasoning: what its messages carry, and what its stream has returned. */
+interface CallReasoning {
+  /** Per field, each assistant message's reasoning in order (`undefined`: none). */
+  sent: Record<ReasoningField, unknown[]>;
+  /** The block fields the call's stream returned so far, assembled. */
+  streamed: Blocks;
+  /** Whether the call's stream returned a non-empty `reasoning_content`. */
+  reasoned: boolean;
+}
+
+/**
+ * Keep the model's reasoning from every response, and send it back with the
+ * assistant turn it came with.
  *
- * Once any assistant turn in a request carries reasoning, every assistant turn
- * gets the field: the runtime's own notes (`runtimeNote` in `core/messages.ts`,
- * written at every state change) are assistant turns the model never reasoned
- * for, and they carry an empty one. A request with no reasoning anywhere — any
- * endpoint not in thinking mode — goes out exactly as before.
+ * `@langchain/openai` keeps only `reasoning_content` from a response, in
+ * `additional_kwargs`, and sends none of it back. The read side keeps the block
+ * fields there too (OpenRouter's moved up out of `provider_specific_fields`);
+ * the write side attaches every field to its assistant param, exactly as
+ * received: an endpoint drops a corrupted blob silently.
+ *
+ * Once any assistant turn in a request carries a field, every assistant turn
+ * gets it, with an empty value on a turn the model never reasoned for: the
+ * runtime's own notes (`runtimeNote` in `core/messages.ts`), and model turns
+ * where adaptive reasoning spent nothing. A request with no reasoning anywhere
+ * goes out exactly as before.
  */
 function withReasoningPassback(completions: ChatOpenAICompletions): ChatOpenAICompletions {
   // The provider turns messages into request params in a module-level function
-  // with no seam, so the request's reasoning is captured where the messages come
-  // in and attached where the params go out; the store keeps concurrent calls on
-  // one model (sub-runs share it) apart.
-  const reasoning = new AsyncLocalStorage<Array<string | undefined>>();
+  // with no seam, so a call's reasoning is captured where its messages come in
+  // and attached where the params go out; the store keeps concurrent calls on
+  // one model (sub-runs share it) apart, and collects what a stream returns.
+  const calls = new AsyncLocalStorage<CallReasoning>();
   const seam = completions as unknown as Record<string, unknown>;
+  const modelId = (): unknown => seam.model;
 
+  // `_generate` serves an unstreamed call, and a streamed one through
+  // `_streamResponseChunks`, which the agent loop also drives directly
+  // (LangGraph's `messages` stream mode prefers it). `_streamChatModelEvents`
+  // serves only a consumer's `streamEvents` v3: there a response's reasoning
+  // becomes content blocks without passing the delta converter, so only the
+  // write side applies, as it did for `reasoning_content` alone.
   for (const entry of ["_generate", "_streamResponseChunks", "_streamChatModelEvents"]) {
     const method = seam[entry];
     if (typeof method !== "function") continue;
     const original = method as (messages: unknown[], ...rest: unknown[]) => unknown;
     seam[entry] = (messages: unknown[], ...rest: unknown[]): unknown => {
-      const store = assistantReasoning(messages);
-      const result = reasoning.run(store, () => original.call(completions, messages, ...rest));
+      const store: CallReasoning = {
+        sent: assistantReasoning(messages, modelId()),
+        streamed: {},
+        reasoned: false,
+      };
+      const result = calls.run(store, () => original.call(completions, messages, ...rest));
+      if (!isAsyncIterator(result)) return result;
       // The streaming entries are async generators: their body runs on each
       // `next()`, outside the call that made them, so each step re-enters the store.
-      return isAsyncIterator(result) ? stepsWithin(reasoning, store, result) : result;
+      const steps = stepsWithin(calls, store, result);
+      return entry === "_streamResponseChunks"
+        ? withStreamedReasoning(steps, store, rest[0], modelId())
+        : steps;
+    };
+  }
+
+  const toMessage = seam._convertCompletionsMessageToBaseMessage;
+  if (typeof toMessage === "function") {
+    const original = toMessage as (message: Record<string, unknown>, ...rest: unknown[]) => unknown;
+    seam._convertCompletionsMessageToBaseMessage = (
+      message: Record<string, unknown>,
+      ...rest: unknown[]
+    ): unknown => {
+      const converted = original.call(completions, message, ...rest);
+      const kwargs = (converted as { additional_kwargs?: Record<string, unknown> })
+        ?.additional_kwargs;
+      if (kwargs) {
+        for (const [field, blocks] of Object.entries(responseBlocks(message)))
+          kwargs[field] ??= blocks;
+        if (hasReasoning(kwargs)) kwargs[REASONING_MODEL] = modelId();
+      }
+      return converted;
+    };
+  }
+
+  const toChunk = seam._convertCompletionsDeltaToBaseMessageChunk;
+  if (typeof toChunk === "function") {
+    const original = toChunk as (delta: Record<string, unknown>, ...rest: unknown[]) => unknown;
+    seam._convertCompletionsDeltaToBaseMessageChunk = (
+      delta: Record<string, unknown>,
+      ...rest: unknown[]
+    ): unknown => {
+      const store = calls.getStore();
+      for (const [field, blocks] of Object.entries(responseBlocks(delta)) as [
+        BlockField,
+        unknown[],
+      ][]) {
+        if (store) assembleBlocks((store.streamed[field] ??= []), blocks);
+      }
+      // The block fields stay off the chunks, whoever put them there: LangChain's
+      // chunk merge doubles a string an endpoint repeats on every delta (`format`)
+      // and splits a block sent without an `index`. `withStreamedReasoning` sends
+      // them once, assembled.
+      const chunk = original.call(completions, delta, ...rest);
+      const kwargs = (chunk as { additional_kwargs?: Record<string, unknown> })?.additional_kwargs;
+      if (kwargs) {
+        for (const field of ["reasoning_details", "thinking_blocks"]) delete kwargs[field];
+        if (store && hasReasoning(kwargs)) store.reasoned = true;
+      }
+      return chunk;
     };
   }
 
@@ -256,7 +363,7 @@ function withReasoningPassback(completions: ChatOpenAICompletions): ChatOpenAICo
   if (typeof send === "function") {
     const original = send as (request: Record<string, unknown>, ...rest: unknown[]) => unknown;
     seam.completionWithRetry = (request: Record<string, unknown>, ...rest: unknown[]): unknown =>
-      original.call(completions, withReasoning(request, reasoning.getStore()), ...rest);
+      original.call(completions, withReasoning(request, calls.getStore()?.sent), ...rest);
   }
 
   return completions;
@@ -288,35 +395,148 @@ async function* stepsWithin<T>(
   }
 }
 
-/** Each assistant message's `reasoning_content`, in order. */
-function assistantReasoning(messages: unknown[]): Array<string | undefined> {
-  return messages.flatMap((message) => {
-    const m = message as { getType?: () => string; additional_kwargs?: Record<string, unknown> };
-    if (m?.getType?.() !== "ai") return [];
-    const content = m.additional_kwargs?.reasoning_content;
-    return [typeof content === "string" ? content : undefined];
+/**
+ * A stream's chunks, then, if it reasoned, one chunk carrying the block fields
+ * it returned, assembled, and the model the reasoning came from.
+ */
+async function* withStreamedReasoning(
+  chunks: AsyncGenerator<unknown>,
+  store: CallReasoning,
+  options: unknown,
+  model: unknown,
+): AsyncGenerator<unknown> {
+  yield* chunks;
+  if ((options as { signal?: AbortSignal } | undefined)?.signal?.aborted) return;
+  if (Object.keys(store.streamed).length === 0 && !store.reasoned) return;
+  yield new ChatGenerationChunk({
+    text: "",
+    message: new AIMessageChunk({
+      content: "",
+      additional_kwargs: { ...store.streamed, [REASONING_MODEL]: model },
+    }),
   });
 }
 
-/** `request` with `reasoning` on its assistant params, when there is any to send. */
+/** Whether `kwargs` hold any reasoning: a non-empty `reasoning_content` or block list. */
+function hasReasoning(kwargs: Record<string, unknown>): boolean {
+  return REASONING_FIELD_NAMES.some((field) => {
+    const value = kwargs[field];
+    return (typeof value === "string" || Array.isArray(value)) && value.length > 0;
+  });
+}
+
+/** The block fields a response message or delta carries, each a non-empty list. */
+function responseBlocks(payload: Record<string, unknown> | null | undefined): Blocks {
+  const nested = payload?.provider_specific_fields as Record<string, unknown> | null | undefined;
+  const nonEmpty = (blocks: unknown): unknown[] | undefined =>
+    Array.isArray(blocks) && blocks.length > 0 ? blocks : undefined;
+  const found = {
+    reasoning_details: nonEmpty(payload?.reasoning_details) ?? nonEmpty(nested?.reasoning_details),
+    thinking_blocks: nonEmpty(payload?.thinking_blocks),
+  };
+  return Object.fromEntries(Object.entries(found).filter(([, blocks]) => blocks));
+}
+
+/**
+ * A block's fields that a stream may deliver in pieces; every other field
+ * (`type`, `format`, `index`, `id`) comes whole, or repeated whole.
+ */
+const STREAMED_PIECES = new Set(["text", "thinking", "summary", "data", "signature"]);
+
+/**
+ * Add one delta's `incoming` blocks to `assembled`, in place. A block continues
+ * the block it is a piece of: the one at its `index`, or, without an `index`,
+ * an unsigned `thinking` block it follows (LiteLLM streams Claude's thinking as
+ * one indexless block per delta, the signature last). Its pieces are appended,
+ * every other field kept from the first delta that had it. Any other block is
+ * whole, and is appended.
+ */
+function assembleBlocks(assembled: unknown[], incoming: unknown[]): void {
+  for (const block of incoming) {
+    if (!isRecord(block)) {
+      assembled.push(block);
+      continue;
+    }
+    const last = assembled.at(-1);
+    const target =
+      block.index !== undefined
+        ? assembled.find((b) => isRecord(b) && b.index === block.index)
+        : block.type === "thinking" && isRecord(last) && last.type === "thinking" && !last.signature
+          ? last
+          : undefined;
+    if (!isRecord(target)) {
+      assembled.push({ ...block });
+      continue;
+    }
+    for (const [key, value] of Object.entries(block)) {
+      const current = target[key];
+      if (STREAMED_PIECES.has(key) && typeof current === "string" && typeof value === "string") {
+        target[key] = current + value;
+      } else if (current === undefined || current === null || current === "") {
+        target[key] = value;
+      }
+    }
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Per field, each assistant message's reasoning, in order; none for a message
+ * whose reasoning came from another model than `model`.
+ */
+function assistantReasoning(
+  messages: unknown[],
+  model: unknown,
+): Record<ReasoningField, unknown[]> {
+  const kwargs = messages.flatMap((message) => {
+    const m = message as { getType?: () => string; additional_kwargs?: Record<string, unknown> };
+    if (m?.getType?.() !== "ai") return [];
+    const k = m.additional_kwargs ?? {};
+    const from = k[REASONING_MODEL];
+    return [from === undefined || from === model ? k : {}];
+  });
+  return Object.fromEntries(
+    REASONING_FIELD_NAMES.map((field) => [field, kwargs.map((k) => carried(field, k[field]))]),
+  ) as Record<ReasoningField, unknown[]>;
+}
+
+/** `value` if it is reasoning: any string for `reasoning_content`, a non-empty list otherwise. */
+function carried(field: ReasoningField, value: unknown): unknown {
+  if (field === "reasoning_content") return typeof value === "string" ? value : undefined;
+  return Array.isArray(value) && value.length > 0 ? value : undefined;
+}
+
+/** `request` with each field's reasoning on its assistant params, for every field there is any of. */
 function withReasoning(
   request: Record<string, unknown>,
-  reasoning: Array<string | undefined> | undefined,
+  sent: Record<ReasoningField, unknown[]> | undefined,
 ): Record<string, unknown> {
-  if (!reasoning?.some((content) => content !== undefined)) return request;
+  if (!sent) return request;
+  const fields = REASONING_FIELD_NAMES.filter((field) => sent[field].some((v) => v !== undefined));
+  if (fields.length === 0) return request;
   const params = request.messages as Array<Record<string, unknown>> | undefined;
   if (!Array.isArray(params)) return request;
   const assistant = params.filter((param) => param.role === "assistant");
   // One param per assistant message is the provider's mapping; a message it
-  // splits (audio) breaks the pairing, and nothing is attached rather than
-  // attaching reasoning to the wrong turn.
-  if (assistant.length !== reasoning.length) return request;
+  // splits, or an assistant-role message that is no AI message, breaks the
+  // pairing, and nothing is attached rather than reasoning on the wrong turn.
+  if (assistant.length !== sent.reasoning_content.length) return request;
   let next = 0;
   return {
     ...request,
-    messages: params.map((param) =>
-      param.role === "assistant" ? { ...param, reasoning_content: reasoning[next++] ?? "" } : param,
-    ),
+    messages: params.map((param) => {
+      if (param.role !== "assistant") return param;
+      const turn = next++;
+      return {
+        ...param,
+        ...Object.fromEntries(
+          fields.map((field) => [field, sent[field][turn] ?? REASONING_FIELDS[field]]),
+        ),
+      };
+    }),
   };
 }
 
