@@ -70,6 +70,10 @@ export type {
   DecisionResolution,
   /** A firing delivered into a parked session, as `agent.workflow.deliver()` takes it. */
   TriggerDelivery,
+  /** A delivery a host holds for a session whose turn is running: a `TriggerDelivery` with the host's number for it. */
+  PendingDelivery,
+  /** Where a running turn takes its pending deliveries from (`createAgent({ deliveries })`). */
+  DeliverySource,
   /** The outcome of deciding a parked human state. */
   DecideOutcome,
   /** The outcome of replying to a session parked at a human state. */

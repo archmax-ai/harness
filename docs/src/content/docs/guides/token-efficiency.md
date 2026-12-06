@@ -175,6 +175,38 @@ model call of that turn.
   happens after the model writes, so the transcript keeps the reference and the
   tool gets the value.
 
+### Bounding a long session
+
+A session's conversation is sent again on every model call until Deep Agents summarises its older
+part. Left alone that happens late: at 85% of the model's input limit where LangChain knows the
+model, and at 170,000 estimated tokens where it does not, which is the case for a gateway's own
+model names. A workflow whose sessions live long declares its own bound:
+
+```yaml
+settings:
+  context:
+    limit: 60000   # summarise the older conversation once a model call would pass this
+    keep: 15000    # how much of the newest conversation stays word for word
+```
+
+Both numbers are estimated tokens. `limit` is measured over the whole request: the conversation,
+the system prompt and the tool definitions. `keep` must be below `limit`, and `limit` is at least
+10,000.
+
+- **The summariser is Deep Agents' own.** The bound is the two numbers it is given, nothing else
+  about it changes: the summary opens the conversation the model is shown, and the messages it
+  covers are appended to `conversation_history/` in the session, where the agent can read them.
+- **The stored conversation follows the bound.** Deep Agents shortens what a model call is shown
+  and leaves the stored conversation whole. Under a declared bound, the messages a summary covers
+  also leave the session's stored conversation the next time the session takes input, a new turn
+  or a resume. Never during the turn that was summarised, so that turn's `reply` is complete.
+  `SessionSummary.droppedMessages` counts them over the session's life, and
+  `sessions.messageCount` and `archmax_get_history` return what is stored.
+- **Without the key nothing changes.** Deep Agents' defaults apply and every message is kept.
+- **The summary's model call is reported.** Deep Agents makes it on the workflow's model, around the
+  state's own call. It arrives as a `model-usage` event of its own, flagged `auxiliary: true`, and
+  counts in the session's `usage`. See [which calls are reported](#which-calls-are-reported).
+
 ### Measuring what you spend
 
 Read the `model-usage` events on a real run. They carry the provider's own exact
@@ -272,11 +304,34 @@ per model call, carrying:
 - `inputTokens`, `outputTokens`
 - `cacheReadTokens`, `cacheCreationTokens`
 - `costUsd`, when pricing is configured
+- `auxiliary: true`, on a call that is not the state's own
 
 `inputTokens` is the **total** input count, and `cacheReadTokens` and
 `cacheCreationTokens` break it down. Subtract both from `inputTokens` and you
 have the part billed at the full input rate, which is the figure the table at the
 end of this page carries.
+
+### Which calls are reported
+
+Every model call LangChain makes during a session's turn, whoever makes it.
+
+- **A state's own call**, an agent's or a grader's, is read from the message it returns.
+- **A call made around it** is read where LangChain reports the call to the turn's callbacks. Its
+  answer is no message of the session, so nothing else could read it. Deep Agents' summary of the
+  older conversation is the one every session can make. A middleware or a tool of yours that calls
+  a chat model through LangChain is reported the same way. Such an event carries `auxiliary: true`
+  and the state it was made in, is priced by the same table, and falls back to the workflow's model
+  when its answer names none.
+
+An auxiliary call is reported by the model step that follows it, ahead of that step's own call, and
+that step adds it to the session's `usage`. One that no model step follows, because the call it was
+made for failed, is reported when the turn ends, and the session's stored total leaves it out.
+
+A host that counts answers, to notice a model that reports no usage, skips the events flagged
+`auxiliary`: they answer nothing a person reads.
+
+A plain agent reports no usage events at all. A call made outside LangChain, such as a tool that
+calls a provider's HTTP API directly, is not seen.
 
 There is deliberately no "run finished" event to wait for. Your `invoke`
 returning *is* the end of the session, and that is where you read the totals. The

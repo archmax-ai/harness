@@ -31,6 +31,7 @@ import {
   asDecisionGraph,
   asModelCallResult,
   asStructuredTools,
+  wholeMessagesField,
   type AnyModelCallHandler,
   type AnyModelCallRequest,
   type CompiledAgentGraph,
@@ -44,6 +45,7 @@ import type { SkillPrefixes, SkillRegistry } from "../core/skills.js";
 import { TOOL_MOCK_MIDDLEWARE_NAME } from "../core/tool-mocks.js";
 import { withoutDeletion } from "../core/workspace-router.js";
 import type { PricingTable, UsageTracker } from "../core/usage.js";
+import { UsageMeter } from "../core/usage-meter.js";
 import type { Telemetry } from "../core/telemetry.js";
 import type { Workspace } from "../core/workspace.js";
 import type { MountPrefixes } from "../core/zones.js";
@@ -61,6 +63,7 @@ import { createScriptExecutor } from "../sandbox/executor.js";
 import { createPtcToolGateway } from "../sandbox/ptc-gateway.js";
 import { createQuickJsSandboxRuntime } from "../sandbox/runtime.js";
 import { createInterpreter } from "../sandbox/tools.js";
+import { boundSummarization } from "../workflow/context-bound.js";
 import { createWorkflowInstrumentation, type StateModels } from "../workflow/middleware.js";
 import { resolveCodeScript, workflowPaths } from "../workflow/paths.js";
 import {
@@ -580,6 +583,14 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     });
   }
 
+  // Reads the model calls made around a state's own (a summary of the older
+  // conversation); a call whose answer names no model is priced as this machine's.
+  const meterModel = modelIdOf(workflowModel) || undefined;
+  const usageMeter = new UsageMeter({
+    ...(ctx.pricing ? { pricing: ctx.pricing } : {}),
+    ...(meterModel ? { modelId: meterModel } : {}),
+  });
+
   const instrumentation = createWorkflowInstrumentation({
     machine: target,
     codeExecutor,
@@ -600,8 +611,11 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     trigger: { id: defaultTrigger.id },
     seededVariables,
     ...(ctx.pricing ? { pricing: ctx.pricing } : {}),
+    usageMeter,
     telemetry: ctx.telemetry,
     ...(input.child ? { child: true } : {}),
+    // A child session takes no delivery of its own: the session that called it does, at its own next model call.
+    ...(!input.child && params.deliveries ? { deliveries: params.deliveries } : {}),
     // Through the workspace, bound to the turn's session: what a `file` value names.
     entryKind: (path) => workspaceEntryKind(ctx.backend, path),
     entrySize: (path) => workspaceEntrySize(ctx.backend, path),
@@ -621,6 +635,10 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
       )
     : null;
 
+  // Without `delete`: Deep Agents' own recursive `delete` tool stays out, and
+  // `remove_file` is the agent's one way to delete a file.
+  const backend = withoutDeletion(ctx.backend);
+
   // The suspension site leads: it has to be the first middleware with an
   // `afterModel` hook, so its hook runs last after the model and the final
   // router honours its jumps (see `WorkflowInstrumentation`).
@@ -635,7 +653,11 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     ...(providerCacheMiddleware ? [providerCacheMiddleware] : []),
     // After the image reads, so the thread's markers land on the messages as sent.
     ...(threadCache ? [threadCache] : []),
+    // The workflow's context bound: Deep Agents' own summarisation, given the workflow's two numbers.
+    ...(target.contextBound ? [boundSummarization(target.contextBound, backend)] : []),
     ...(params.middleware ?? []),
+    // Last: around the state's own model call and nothing else.
+    instrumentation.modelCallMiddleware,
   ];
 
   // One tool per sibling this machine's allow lists name.
@@ -651,9 +673,7 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     // The workflow's own model is the graph default; a state that declares its
     // own is switched onto it per call by the governance middleware.
     model: workflowModel,
-    // Without `delete`: Deep Agents' own recursive `delete` tool stays out, and
-    // `remove_file` is the agent's one way to delete a file.
-    backend: withoutDeletion(ctx.backend),
+    backend,
     // Deliberately no `skills`: upstream's section cannot vary per state; the
     // workflow middleware renders the active state's set instead.
     tools: [
@@ -668,7 +688,11 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     // the harness's prompt is the whole prefix; the upstream base prompt contradicts
     // the platform prompt and is dropped (layer order in `core/prompt.ts`).
     systemPrompt: { prefix: input.systemPrompt, base: null },
-    stateSchema: workflowStateSchema,
+    // Whole checkpoints where the host asked for them; Deep Agents' delta channel otherwise.
+    stateSchema:
+      params.messageCheckpoints === "whole"
+        ? workflowStateSchema.extend({ messages: wholeMessagesField() })
+        : workflowStateSchema,
     checkpointer: ctx.checkpointer,
     ...frameworkPassthrough(params),
   });
@@ -683,6 +707,7 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     bindSession: sessionBinder(ctx),
     entryState: target.entry,
     telemetry: { telemetry: ctx.telemetry, workflow: input.workflow, stateType: (slug) => target.stateType(slug) },
+    meter: usageMeter,
   });
   return {
     graph,

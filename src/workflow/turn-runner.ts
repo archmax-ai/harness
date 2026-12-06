@@ -11,6 +11,7 @@ import type { WorkflowEventEmitter } from "../core/events.js";
 import type { CompiledAgentGraph } from "../core/deepagents.js";
 import { contentToString, isAiMessage } from "../core/messages.js";
 import type { Telemetry, TurnHandle, TurnSettled, TurnStart } from "../core/telemetry.js";
+import type { UsageMeter } from "../core/usage-meter.js";
 import { currentWorkflowState, readWorkflowState, WORKFLOW_STATUSES } from "./state.js";
 import { DEFAULT_SESSION_ID } from "../sessions/scope.js";
 
@@ -33,6 +34,8 @@ export interface TurnRunnerOptions {
   entryState: string;
   /** Where the turn's span goes, and the workflow and state types it is named by. */
   telemetry: TurnTelemetry;
+  /** What reads the model calls made around a state's own; on every turn's callbacks. */
+  meter?: UsageMeter;
 }
 
 /** What a turn's span is opened with: the assembly's telemetry, and how this composition names its turns. */
@@ -80,7 +83,7 @@ async function* boundIterable<T>(
   sessionId: string,
   bind: TurnRunnerOptions["bindSession"],
   open: () => Promise<AsyncIterable<T>>,
-  turn: { telemetry: Telemetry; start: TurnStart; settled?: () => Promise<TurnSettled> },
+  turn: { telemetry: Telemetry; start: TurnStart; settled?: () => Promise<TurnSettled>; ended?: () => Promise<void> },
 ): AsyncGenerator<T> {
   let handle: TurnHandle | undefined;
   const inTurn = <R>(fn: () => Promise<R>): Promise<R> => (handle ? context.with(handle.context, fn) : fn());
@@ -110,12 +113,42 @@ async function* boundIterable<T>(
   } finally {
     // The consumer stopped reading: the turn's span ends where it did.
     handle?.end();
+    await turn.ended?.();
   }
 }
 
 export function createTurnRunner(opts: TurnRunnerOptions): TurnRunner {
-  const { graph, emit, bindSession } = opts;
+  const { graph, emit, bindSession, meter } = opts;
   const { telemetry } = opts.telemetry;
+  /** The caller's config with the meter on its callbacks. */
+  const metered = (config: RunnableConfig | undefined): RunnableConfig | undefined =>
+    meter ? meter.attach(config) : config;
+
+  /**
+   * What the meter still holds when a turn ends: calls reported after the
+   * session's last model step, as when the step that followed a summary failed.
+   * Reported here, so no call of a turn goes unreported; the session's stored
+   * total counts what its model steps committed.
+   */
+  function reportUnsettled(sessionId: string, state: string): void {
+    for (const call of meter?.take(sessionId) ?? []) {
+      emit({ type: "model-usage", state, ...call.usage, ...(call.model ? { model: call.model } : {}), auxiliary: true });
+    }
+  }
+  /** {@link reportUnsettled} for a turn the caller streams, whose state is read from the session. */
+  const streamEnded = (sessionId: string) => async () => {
+    if (!meter) return;
+    await bindSession(sessionId, async () => {
+      let state = opts.entryState;
+      try {
+        const snapshot = (await graph.getState({ configurable: { thread_id: sessionId } })) as { values?: unknown };
+        state = currentWorkflowState(snapshot?.values as Record<string, unknown> | undefined, state);
+      } catch {
+        // Reading where the session stands is reporting, never the turn's failure.
+      }
+      reportUnsettled(sessionId, state);
+    });
+  };
   /** The session's values after a streamed turn, for its span. */
   const settledOf = (sessionId: string) => async () =>
     settledFrom(
@@ -131,8 +164,9 @@ export function createTurnRunner(opts: TurnRunnerOptions): TurnRunner {
    * governance hooks that emit the final `agent-text` never ran for it.
    */
   async function drive(input: unknown, config: RunnableConfig | undefined): Promise<Record<string, unknown>> {
+    const sessionId = sessionIdOfConfig(config);
     const stream = await graph.stream(input, {
-      ...(config ?? {}),
+      ...(metered(config) ?? {}),
       streamMode: ["values", "messages"],
     } as never);
     let state = opts.entryState;
@@ -178,6 +212,8 @@ export function createTurnRunner(opts: TurnRunnerOptions): TurnRunner {
       }
       await endFailed(config, err);
       throw err;
+    } finally {
+      reportUnsettled(sessionId, state);
     }
   }
 
@@ -219,19 +255,26 @@ export function createTurnRunner(opts: TurnRunnerOptions): TurnRunner {
     },
     stream(input, config) {
       const sessionId = sessionIdOfConfig(config);
-      return boundIterable(sessionId, bindSession, () => graph.stream(input, config as never), {
+      return boundIterable(sessionId, bindSession, () => graph.stream(input, metered(config) as never), {
         telemetry,
         start: turnStart(opts.telemetry, sessionId, input),
         settled: settledOf(sessionId),
+        ended: streamEnded(sessionId),
       });
     },
     streamEvents(input, config, options) {
       const sessionId = sessionIdOfConfig(config);
-      return boundIterable(sessionId, bindSession, async () => graph.streamEvents(input, config, options), {
-        telemetry,
-        start: turnStart(opts.telemetry, sessionId, input),
-        settled: settledOf(sessionId),
-      });
+      return boundIterable(
+        sessionId,
+        bindSession,
+        async () => graph.streamEvents(input, metered(config) ?? {}, options),
+        {
+          telemetry,
+          start: turnStart(opts.telemetry, sessionId, input),
+          settled: settledOf(sessionId),
+          ended: streamEnded(sessionId),
+        },
+      );
     },
   };
 }

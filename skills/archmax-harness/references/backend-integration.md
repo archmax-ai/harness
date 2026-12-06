@@ -11,6 +11,7 @@ export of the installed package. When in doubt, check its `dist/index.d.ts`.
 - [`createAgent` options](#createagent-options)
 - [Models](#models)
 - [Outcomes and parked sessions](#outcomes-and-parked-sessions)
+- [Events for a working session](#events-for-a-working-session)
 - [Events](#events)
 - [Tracing](#tracing)
 - [Sessions, storage and artifacts](#sessions-storage-and-artifacts)
@@ -79,6 +80,8 @@ Deep Agents' own options keep their names: `model`, `tools`, `systemPrompt`,
 | `essentialTools` | Host tools that are on in every state, whatever `allow_always` says. A state's entry still narrows one. |
 | `toolPaths` | Each host tool's path arguments and how it uses them (`{ get_markdown: { path: "read" } }`), governed like a built-in tool's. |
 | `toolConnections` | The argument through which a host tool takes the connection a call runs through (`{ rest__request: "connection" }`). An entry's `connection` then guards it, a state grants the tool once per connection, and a call leaving it out runs through the state's one connection. |
+| `deliveries` | `{ take(sessionId) }`: where a running turn takes events that arrived while the agent works. See [Events for a working session](#events-for-a-working-session). |
+| `messageCheckpoints` | `"whole"` makes every checkpoint carry the whole message list. Set it when your checkpoint store keeps only a session's newest checkpoint or you read raw checkpoints; the default, `"delta"`, is Deep Agents' own. Keep one value per store. |
 | `images` | Shows a vision model the images it reads with `read_file`. Off by default. |
 | `policyRules`, `sandboxRuntime` | Extra governance rules, and a custom sandbox runtime. |
 | `onEvent` | Receives the event stream, in place of the console subscriber. |
@@ -155,6 +158,8 @@ agent.dispose(sessionId);  // frees the session's in-memory resources
 - **Scheduled parks.** A park with `until` carries `resumeAt`. The harness schedules
   nothing: your scheduler lists `agent.sessions.list()`, picks the parks whose
   `resumeAt` has passed, and delivers to them. A duplicate delivery is refused.
+- **Events for a working session.** `deliver` needs a parked session. To reach one whose
+  turn is under way, see [Events for a working session](#events-for-a-working-session).
 - **`resolveSession({ trigger, variables, sessionPath? })`** says which session a
   trigger's arrival belongs to, and whether it is a turn or a delivery, without sending
   it.
@@ -168,6 +173,34 @@ agent.dispose(sessionId);  // frees the session's in-memory resources
   `AbortSignal` passed as `{ signal }`: its scripts stop with it. `dispose` in a
   `finally` is always safe.
 
+## Events for a working session
+
+A session has one writer, so an event that arrives while its turn runs cannot be
+delivered. Pass `deliveries` and the running turn takes it:
+
+```ts
+const agent = await createAgent({
+  workflow: "inbox",
+  deliveries: { take: (sessionId) => queue.pending(sessionId) },
+});
+```
+
+- **What `take` returns.** Everything you still hold for the session, each a delivery
+  with your own number: `{ sequence, trigger: { id }, variables?, message? }`. `sequence`
+  is a positive whole number that rises within the session and is never reused.
+- **When it is called.** Before each model call of an agent state, and once more when the
+  turn is about to complete, where a delivery continues the turn. Never in a grader or
+  code state, on a reply-only turn, or for a child session.
+- **What the agent sees.** The same as after `deliver`: the variables locked, the id as
+  `${{trigger}}`, an `[event]` note, the person's message.
+- **Each number is applied once.** The session keeps the highest sequence it applied:
+  `deliveredThrough` on the `Outcome` and on `agent.sessions.get(id)`. Remove a delivery
+  from your queue when a `delivered` event names its `sequence` (`during: "turn"`), or
+  when `deliveredThrough` has passed it. Handing one over twice is harmless.
+- **Yours to keep.** The harness holds no queue. A `take` that throws is a `warning` and
+  the turn goes on. Hand a turn a bounded number: they share its recursion limit.
+- **A session that parks** while something is pending is resumed by you, with `deliver`.
+
 ## Events
 
 `onEvent` receives one typed stream, `WorkflowLifecycleEvent`, each event carrying its
@@ -178,10 +211,10 @@ agent.dispose(sessionId);  // frees the session's in-memory resources
 | `state-enter`, `state-leave`, `advance` | The session's movement. `advance` carries `from`, `to`, `reason` and `callId`. |
 | `code-start`, `code-output`, `code-result` | A code state's run: its script, each `console.log` line, its `status` and `reason`. |
 | `grader-start`, `grader-result` | A grader state's run. |
-| `parked`, `decided`, `delivered`, `raised`, `state-error-routed` | Parks, decisions, deliveries, raises and `on_error` routes. |
+| `parked`, `decided`, `delivered`, `raised`, `state-error-routed` | Parks, decisions, deliveries, raises and `on_error` routes. `delivered` carries `during` (`park` or `turn`) and, for one a running turn took, your `sequence`. |
 | `tool-called`, `tool-result`, `tool-blocked` | Every governed call, `archmax_advance` included, grouped by `callId`. A code state's calls carry `origin: "script"`. |
 | `agent-text-delta`, `agent-text` | Streamed text and the complete message, grouped by `messageId`. A grader's tokens never stream. |
-| `model-usage` | The provider's token counts per model call (a grader's under its state), with `costUsd` when priced. |
+| `model-usage` | The provider's token counts per model call (a grader's under its state), with `costUsd` when priced. `auxiliary: true` marks a call that is not the state's own, such as the summary of the older conversation a context bound causes: meter it, and leave it out where you count answers. |
 | `variables-set`, `title-set` | Variable writes, by name; the session's `title`, with its value. |
 | `sub-workflow-start`, `sub-workflow-result` | A child session's dispatch and its result. |
 | `warning`, `skills-loaded`, `graph-topology`, `prompt-shaping` | Diagnostics. |

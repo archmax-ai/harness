@@ -9,6 +9,7 @@ import type { z } from "zod";
 import type {
   allowEntrySchema,
   forbidEntrySchema,
+  machineContextSettingsSchema,
   machinePromptCacheSettingsSchema,
   machineSettingsSchema,
   machineSpecSchema,
@@ -160,7 +161,17 @@ export type WorkflowMountsConfig = z.infer<typeof workflowMountsConfigSchema>;
 export type MachinePromptCacheSettings = z.infer<typeof machinePromptCacheSettingsSchema>;
 
 /**
- * Sandbox and prompt-cache knobs declared at the spec root, plus `model`: the
+ * A workflow's context bound, in tokens: once a model call's conversation would
+ * pass `limit`, its older part is summarised and the newest `keep` stays word
+ * for word. The summariser is Deep Agents'; these are the two numbers it is
+ * given. A session under a bound also stores only what a summary has not
+ * covered, from the next time it takes input.
+ */
+export type MachineContextSettings = z.infer<typeof machineContextSettingsSchema>;
+
+/**
+ * Sandbox and prompt-cache knobs declared at the spec root, the context bound
+ * ({@link MachineContextSettings}), plus `model`: the
  * model id every state of this workflow runs on unless the state names its own.
  * An id only — the endpoint, credentials and sampling stay the assembly's
  * configuration — and it overrides `ARCHMAX_MODEL`, not a host's explicit `model`.

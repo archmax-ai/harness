@@ -46,11 +46,15 @@ import type { GovernanceRule } from "../kernel/kernel.js";
 import { NO_MOUNTS, type MountPrefixes } from "../core/mounts.js";
 import type { SkillRegistry } from "../core/skills.js";
 import type { FrameworkRuntime, WorkflowRequestState } from "../core/deepagents.js";
-import { addSummaries, extractUsage, summarizeUsage, type PricingTable } from "../core/usage.js";
+import { addSummaries, extractUsage, summarizeUsage, type PricingTable, type UsageSummary } from "../core/usage.js";
+import { accountedCall, type UsageMeter } from "../core/usage-meter.js";
 import type { Telemetry } from "../core/telemetry.js";
 import { routeFailure } from "./on-error.js";
 import { closingTurn, servePark, suspendIfParked, type ParkContext } from "./parks.js";
+import { takeDeliveries, type DeliveryContext } from "./deliveries.js";
+import type { DeliverySource } from "../sessions/resume.js";
 import { openTurn } from "./turn-boundary.js";
+import { summarizationStateFields, withStoredBound } from "./context-bound.js";
 import {
   budgetExhaustedReason,
   buildRunnableConfig,
@@ -74,6 +78,13 @@ export interface WorkflowInstrumentation {
   parkMiddleware: AgentMiddleware;
   /** The governance middleware proper; assembled after {@link parkMiddleware}. */
   middleware: AgentMiddleware;
+  /**
+   * The mark around a state's own model call, which the hook after it accounts
+   * for from the message it returns. It must be the LAST of the agent's
+   * middleware, so it wraps that call and nothing else: a model call any
+   * middleware before it makes of its own is left to the usage meter.
+   */
+  modelCallMiddleware: AgentMiddleware;
   tools: StructuredTool[];
   /** Release every per-session resource (idempotent; safe for sessions that never ran). */
   dispose(sessionId: string): void;
@@ -113,10 +124,14 @@ export interface WorkflowMiddlewareOptions {
   seededVariables?: VariableStore;
   /** Token prices used to attach `costUsd` to usage events. */
   pricing?: PricingTable;
+  /** What reads the model calls made around a state's own: reported and committed by the model step that follows them. */
+  usageMeter?: UsageMeter;
   /** Where the model-call and tool-call spans go: the assembly's telemetry. */
   telemetry?: Telemetry;
   /** The sessions are a sub-workflow's children: the control tools ask for no title. */
   child?: boolean;
+  /** What a running turn takes pending deliveries from. Never a child composition's: its caller takes them. */
+  deliveries?: DeliverySource;
   /**
    * What a path names in the bound session's workspace — the probe the `file`
    * signature type's checks list through. Omitted, a `file` value is held to its
@@ -212,6 +227,10 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
     sessionIdOf,
     configOf,
   };
+  const deliveryCtx: DeliveryContext = { ...parkCtx, ...(opts.deliveries ? { deliveries: opts.deliveries } : {}) };
+  /** Whether the session is in a state whose agent works through what arrives: never an automated or a human state. */
+  const agentWorksIn = (state: WorkflowRequestState): boolean =>
+    machine.stateType(currentWorkflowState(state, machine.entry)) === "agent";
   const failureCtx = { machine, emit, sessionIdOf };
   const turnCtx = {
     machine,
@@ -224,6 +243,10 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
     ...(files ? { files } : {}),
   };
 
+  // The two sites where a session takes input drop what a summary covers, so
+  // under a bound their hooks are handed Deep Agents' record of it as well.
+  const stateSchema = machine.contextBound ? workflowStateSchema.extend(summarizationStateFields) : workflowStateSchema;
+
   /**
    * The suspension site. Its `beforeModel` runs first of all before-model hooks
    * and its `afterModel` last of all after-model hooks, so by the time it looks
@@ -233,7 +256,7 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
    */
   const parkMiddleware = createMiddleware({
     name: "WorkflowParkMiddleware",
-    stateSchema: workflowStateSchema,
+    stateSchema,
     beforeModel: {
       canJumpTo: ["end"],
       hook: async (state: WorkflowRequestState, runtime: FrameworkRuntime) =>
@@ -248,18 +271,25 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
 
   const middleware = createMiddleware({
     name: "WorkflowMiddleware",
-    stateSchema: workflowStateSchema,
+    stateSchema,
 
     // The turn boundary: once per invoke, never on a resume.
     beforeAgent: {
       canJumpTo: ["end"],
       hook: async (state: WorkflowRequestState, runtime: FrameworkRuntime) =>
-        asHookResult(await openTurn(turnCtx, state, runtime as { configurable?: Record<string, unknown> })),
+        asHookResult(
+          // The session takes input here: what a summary already covers leaves the stored conversation.
+          withStoredBound(
+            machine.contextBound,
+            state,
+            await openTurn(turnCtx, state, runtime as { configurable?: Record<string, unknown> }),
+          ),
+        ),
     },
 
     beforeModel: {
       canJumpTo: ["end"],
-      hook: (state: WorkflowRequestState, runtime: FrameworkRuntime) => {
+      hook: async (state: WorkflowRequestState, runtime: FrameworkRuntime) => {
         const fields = readWorkflowState(state);
 
         // The session raised in the step just serviced: it is over. Ended here,
@@ -278,6 +308,10 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
         if (isReplyOnly(state)) {
           return asHookResult(lastMessageIsHuman(state.messages ?? []) ? undefined : { jumpTo: "end" });
         }
+
+        // What the host holds for a turn that is running: taken here, where every
+        // tool call of the last reply has its answer, and read by the call that follows.
+        if (agentWorksIn(state)) return asHookResult(await takeDeliveries(deliveryCtx, state, runtime));
 
         return asHookResult(undefined);
       },
@@ -299,8 +333,23 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
         const taken = governance.dispatchCount(sessionIdOf(runtime), state);
         if (taken > (fields.dispatchCount ?? 0)) update.dispatchCount = taken;
 
-        // 1. Report the message the model just produced and what it cost. Usage is
-        //    committed as the new total: the channel is last-value and this hook is its one writer.
+        // 1. Report what the step cost. Usage is committed as the new total: the
+        //    channel is last-value and this hook is its one writer. First the calls
+        //    made around the state's own, in the order they were made, then the
+        //    message the model just produced.
+        const spend = (summary: UsageSummary): void => {
+          update.usage = addSummaries(update.usage ?? readRunUsage(state), summary);
+        };
+        for (const call of opts.usageMeter?.take(sessionIdOf(runtime)) ?? []) {
+          emit({
+            type: "model-usage",
+            state: workflowState,
+            ...call.usage,
+            ...(call.model ? { model: call.model } : {}),
+            auxiliary: true,
+          });
+          spend(call.usage);
+        }
         if (last && isAiMessage(last) && !isRuntimeNote(last)) {
           const text = contentToString(last.content).trim();
           if (text) emit({ type: "agent-text", state: workflowState, text, messageId: committedMessageId(last) });
@@ -321,7 +370,7 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
               ...summary,
               ...(modelId ? { model: modelId } : {}),
             });
-            update.usage = addSummaries(readRunUsage(state), summary);
+            spend(summary);
           }
         }
 
@@ -344,7 +393,7 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
         const step = automatedOutcomeOf(last);
         let completedVariables: VariableStore | undefined;
         if (step && typeof last?.id === "string") {
-          const committed = commitAutomated(step, last.id, state);
+          const committed = commitAutomated(step, last.id, state, update.usage ?? readRunUsage(state));
           if (step.result.kind === "failed") {
             const routed = routeFailure(failureCtx, state, runtime, workflowState, step.result.reason, "after-model");
             return asHookResult({
@@ -385,6 +434,16 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
           });
         }
 
+        // Something arrived while the model was finishing: the turn goes on with it
+        // rather than completing and being opened again. A terminal automated
+        // state's completion is not held back: nothing there would read the arrival.
+        if (!step && agentWorksIn(state)) {
+          const taken = await takeDeliveries(deliveryCtx, state, runtime);
+          if (taken?.messages?.length) return asHookResult({ ...update, ...taken, jumpTo: "model" });
+          // Only refused deliveries: their mark is kept, and the turn completes.
+          Object.assign(update, taken);
+        }
+
         // The exit half of the trigger's signature, checked where a run completes —
         // never at a park, and never handed back: a child settles on what it set
         // (its caller gets a note naming the rest); anything else short of it is rejected.
@@ -418,21 +477,27 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
   /**
    * The update an automated step's outcome commits, beside the marker's removal:
    * a code state's messages, as assistant messages under the ids they were added
-   * with, its variable writes, its sub-run trail steps, its usage, and — for a
+   * with, its variable writes, its sub-run trail steps, its usage on top of what
+   * the step has spent so far (`spent`), and — for a
    * move or a raise — the move itself or the failure record, with the runtime
    * note the next state reads, after what the state said. A move jumps back to the model, which skips the
    * `beforeModel` site, so what that site would do for the next call is done
    * here: into a human state the park opens straight in its closing turn, and
    * into an agent state the call is counted as the state's first.
    */
-  function commitAutomated(step: AutomatedOutcome, markerId: string, state: WorkflowRequestState): WorkflowUpdate {
+  function commitAutomated(
+    step: AutomatedOutcome,
+    markerId: string,
+    state: WorkflowRequestState,
+    spent: UsageSummary,
+  ): WorkflowUpdate {
     const note = automatedNoteText(step);
     const notes = note ? runtimeNote(step.type, note) : [];
     const said = (step.messages ?? []).map((message) => new AIMessage({ id: message.id, content: message.text }));
     const committed: WorkflowUpdate = {
       messages: [new RemoveMessage({ id: markerId }), ...said, ...notes],
       ...(step.variables ? { variables: step.variables } : {}),
-      ...(step.usage ? { usage: addSummaries(readRunUsage(state), step.usage) } : {}),
+      ...(step.usage ? { usage: addSummaries(spent, step.usage) } : {}),
       ...(step.trail?.length ? { auditTrail: step.trail } : {}),
     };
     const { result } = step;
@@ -459,8 +524,14 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
     return park ? { ...landed, ...closingTurn(), jumpTo: "model" } : { ...landed, jumpTo: "model" };
   }
 
+  const modelCallMiddleware = createMiddleware({
+    name: "WorkflowModelCallMiddleware",
+    wrapModelCall: (request, handler) => accountedCall(() => handler(request)),
+  });
+
   return {
     parkMiddleware,
+    modelCallMiddleware,
     middleware,
     tools: createControlTools({ child: opts.child === true }),
     dispose: (sessionId) => {
