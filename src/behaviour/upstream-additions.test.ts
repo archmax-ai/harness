@@ -11,7 +11,8 @@ import { AIMessage } from "@langchain/core/messages";
 import { createMiddleware, initChatModel, type AgentMiddleware } from "langchain";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgent, createMemorySessionStore } from "../index.js";
-import { cleanupWorkspaces, ScriptedModel, workspaceWith } from "./support.js";
+import { MemorySaver } from "@langchain/langgraph";
+import { assemble, cleanupWorkspaces, ScriptedModel, SummarizingModel, workspaceWith } from "./support.js";
 
 afterEach(cleanupWorkspaces);
 
@@ -180,5 +181,39 @@ describe("Deep Agents' own prompt caching", () => {
       blocks: [null, null],
       setting: { type: "ephemeral", ttl: "5m" },
     });
+  });
+});
+
+describe("Deep Agents' record of a summary", () => {
+  // A context bound drops what a summary covers from the stored conversation by
+  // reading this record's cutoff and writing the record back with a cutoff of
+  // zero (`workflow/context-bound.ts`). The record is Deep Agents' private state:
+  // should its key or its shape change, this fails before a session is affected.
+  it("is a cutoff into the stored list beside the summary, under `_summarizationEvent`", async () => {
+    const checkpointer = new MemorySaver();
+    const model = new SummarizingModel([]);
+    const { agent } = await assemble(
+      workspaceWith({ ...SPEC, settings: { context: { limit: 10_000, keep: 2_000 } } }),
+      { model, params: { checkpointer } },
+    );
+    const record = async (): Promise<Record<string, unknown> | undefined> => {
+      const tuple = await checkpointer.getTuple({ configurable: { thread_id: "s1", checkpoint_ns: "" } });
+      return tuple?.checkpoint.channel_values?._summarizationEvent as Record<string, unknown> | undefined;
+    };
+    let turns = 0;
+    while (model.summaries === 0) {
+      await agent.workflow.send("s1", { message: `mail ${++turns}: ${"lorem ipsum ".repeat(500)}` });
+    }
+
+    const written = await record();
+    expect(Object.keys(written ?? {}).sort()).toEqual(["cutoffIndex", "filePath", "summaryMessage"]);
+    expect(written!.cutoffIndex).toBeGreaterThan(0);
+    expect(written!.cutoffIndex).toBeLessThan(turns * 2);
+    expect(String((written!.summaryMessage as { content?: unknown }).content)).toContain("SUMMARY 1");
+
+    // What the harness writes back is read by Deep Agents as its own: the next call is shown the summary once.
+    await agent.workflow.send("s1", { message: "short question" });
+    expect((await record())!.cutoffIndex).toBe(0);
+    expect(model.calls.at(-1)!.humanTexts.filter((text) => text.includes("SUMMARY 1"))).toHaveLength(1);
   });
 });

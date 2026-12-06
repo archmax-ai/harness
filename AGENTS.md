@@ -106,8 +106,18 @@ tools unlock (an automated target runs before any further model call). **Parks a
 back in is `agent.workflow.send(sessionId, input)` → one `Outcome` (`src/sessions/resume.ts`;
 `decide`/`reply`/`deliver` are conveniences). A park, a decision routed to another human
 state, or a reply to a parked session spends one reply-only model call — the handoff message.
+A host that passes `deliveries: { take(sessionId) }` has a running turn take what arrived for its
+session (`src/workflow/deliveries.ts`): before each model call of an agent state and once more
+before the turn completes, applied by the function a delivery into a park is applied by
+(`deliveryUpdate`), each host `sequence` once (`deliveredThrough`). The harness holds no queue.
 A turn is bounded by LangGraph's `recursionLimit`: `DEFAULT_RECURSION_LIMIT` (400) unless the
 caller's config sets one; hitting it ends the session `failed` (`recursion-limit`).
+Summarisation is Deep Agents' own. A workflow's `settings.context: { limit, keep }` is passed to
+its middleware (`src/workflow/context-bound.ts`), and under a declared bound the messages a summary
+covers leave the stored conversation where the session next takes input (the turn boundary, a
+park's resume), counted as `droppedMessages`. `messageCheckpoints: "whole"` makes every checkpoint
+carry the whole message list, for a host that keeps only the newest (Deep Agents 1.17 checkpoints
+messages as deltas).
 Assembly **fails closed**: `WorkflowLoadError`, `SessionStoreRequiredError`,
 `AuthoringBackendExposedError`.
 

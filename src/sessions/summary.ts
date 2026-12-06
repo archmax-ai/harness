@@ -65,6 +65,15 @@ export interface SessionSummary {
   usage?: UsageSummary;
   /** The session that dispatched this one, when it is a child session (see `isChildSessionOf`). */
   parentSessionId?: string;
+  /** The highest sequence of the deliveries the session has taken while a turn ran, when it has taken any. */
+  deliveredThrough?: number;
+  /**
+   * How many messages have left the stored conversation under the workflow's
+   * context bound (`settings.context`), over the session's life; absent while
+   * none has. A host that keeps an index into the stored conversation moves it
+   * back by what was dropped since it read the index.
+   */
+  droppedMessages?: number;
 }
 
 /**
@@ -107,6 +116,8 @@ export async function summarizeCheckpointedSession(
     ...(variables && Object.keys(variables).length > 0 ? { variables } : {}),
     ...(usage && hasUsage(usage) ? { usage } : {}),
     ...(parent ? { parentSessionId: parent } : {}),
+    ...(typeof values.deliveredThrough === "number" ? { deliveredThrough: values.deliveredThrough } : {}),
+    ...(typeof values.droppedMessages === "number" ? { droppedMessages: values.droppedMessages } : {}),
   };
 }
 

@@ -1503,12 +1503,16 @@ settings:
   prompt_cache:
     enabled: true           # default true
     ttl: 5m                 # 5m (default) | 1h
+  context:
+    limit: 60000            # summarise the older conversation past this many tokens
+    keep: 15000             # how much of the newest conversation stays word for word
 ```
 
 | Key | Meaning |
 | --- | --- |
 | `model` | the model id every state runs on unless it names its own [`model`](#model); overrides `ARCHMAX_MODEL` for this workflow |
 | `prompt_cache` | `enabled` (default `true`) and `ttl` (`5m`, the default, or `1h`) |
+| `context` | the context bound, `limit` and `keep` in estimated tokens, both required: once a model call would pass `limit`, Deep Agents summarises the older conversation and keeps the newest `keep`. `limit` is at least 10,000 and `keep` is below it. Absent, Deep Agents' defaults apply. See [bounding a long session](/guides/token-efficiency/#bounding-a-long-session) |
 | `timeoutMs`, `memoryLimitBytes`, `maxPtcCalls`, `maxResultChars` | the sandbox limits, which bound a code state's script too |
 
 `settings.model` is a model id, and that alone. The case judge keeps its own

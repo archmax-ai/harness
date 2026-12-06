@@ -50,7 +50,10 @@ import { addSummaries, extractUsage, summarizeUsage, type PricingTable } from ".
 import type { Telemetry } from "../core/telemetry.js";
 import { routeFailure } from "./on-error.js";
 import { closingTurn, servePark, suspendIfParked, type ParkContext } from "./parks.js";
+import { takeDeliveries, type DeliveryContext } from "./deliveries.js";
+import type { DeliverySource } from "../sessions/resume.js";
 import { openTurn } from "./turn-boundary.js";
+import { summarizationStateFields, withStoredBound } from "./context-bound.js";
 import {
   budgetExhaustedReason,
   buildRunnableConfig,
@@ -117,6 +120,8 @@ export interface WorkflowMiddlewareOptions {
   telemetry?: Telemetry;
   /** The sessions are a sub-workflow's children: the control tools ask for no title. */
   child?: boolean;
+  /** What a running turn takes pending deliveries from. Never a child composition's: its caller takes them. */
+  deliveries?: DeliverySource;
   /**
    * What a path names in the bound session's workspace — the probe the `file`
    * signature type's checks list through. Omitted, a `file` value is held to its
@@ -212,6 +217,10 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
     sessionIdOf,
     configOf,
   };
+  const deliveryCtx: DeliveryContext = { ...parkCtx, ...(opts.deliveries ? { deliveries: opts.deliveries } : {}) };
+  /** Whether the session is in a state whose agent works through what arrives: never an automated or a human state. */
+  const agentWorksIn = (state: WorkflowRequestState): boolean =>
+    machine.stateType(currentWorkflowState(state, machine.entry)) === "agent";
   const failureCtx = { machine, emit, sessionIdOf };
   const turnCtx = {
     machine,
@@ -224,6 +233,10 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
     ...(files ? { files } : {}),
   };
 
+  // The two sites where a session takes input drop what a summary covers, so
+  // under a bound their hooks are handed Deep Agents' record of it as well.
+  const stateSchema = machine.contextBound ? workflowStateSchema.extend(summarizationStateFields) : workflowStateSchema;
+
   /**
    * The suspension site. Its `beforeModel` runs first of all before-model hooks
    * and its `afterModel` last of all after-model hooks, so by the time it looks
@@ -233,7 +246,7 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
    */
   const parkMiddleware = createMiddleware({
     name: "WorkflowParkMiddleware",
-    stateSchema: workflowStateSchema,
+    stateSchema,
     beforeModel: {
       canJumpTo: ["end"],
       hook: async (state: WorkflowRequestState, runtime: FrameworkRuntime) =>
@@ -248,18 +261,25 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
 
   const middleware = createMiddleware({
     name: "WorkflowMiddleware",
-    stateSchema: workflowStateSchema,
+    stateSchema,
 
     // The turn boundary: once per invoke, never on a resume.
     beforeAgent: {
       canJumpTo: ["end"],
       hook: async (state: WorkflowRequestState, runtime: FrameworkRuntime) =>
-        asHookResult(await openTurn(turnCtx, state, runtime as { configurable?: Record<string, unknown> })),
+        asHookResult(
+          // The session takes input here: what a summary already covers leaves the stored conversation.
+          withStoredBound(
+            machine.contextBound,
+            state,
+            await openTurn(turnCtx, state, runtime as { configurable?: Record<string, unknown> }),
+          ),
+        ),
     },
 
     beforeModel: {
       canJumpTo: ["end"],
-      hook: (state: WorkflowRequestState, runtime: FrameworkRuntime) => {
+      hook: async (state: WorkflowRequestState, runtime: FrameworkRuntime) => {
         const fields = readWorkflowState(state);
 
         // The session raised in the step just serviced: it is over. Ended here,
@@ -278,6 +298,10 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
         if (isReplyOnly(state)) {
           return asHookResult(lastMessageIsHuman(state.messages ?? []) ? undefined : { jumpTo: "end" });
         }
+
+        // What the host holds for a turn that is running: taken here, where every
+        // tool call of the last reply has its answer, and read by the call that follows.
+        if (agentWorksIn(state)) return asHookResult(await takeDeliveries(deliveryCtx, state, runtime));
 
         return asHookResult(undefined);
       },
@@ -383,6 +407,16 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
             // A completed automated step's marker still leaves the transcript.
             messages: [...(update.messages ?? []), ...(routed.messages ?? [])],
           });
+        }
+
+        // Something arrived while the model was finishing: the turn goes on with it
+        // rather than completing and being opened again. A terminal automated
+        // state's completion is not held back: nothing there would read the arrival.
+        if (!step && agentWorksIn(state)) {
+          const taken = await takeDeliveries(deliveryCtx, state, runtime);
+          if (taken?.messages?.length) return asHookResult({ ...update, ...taken, jumpTo: "model" });
+          // Only refused deliveries: their mark is kept, and the turn completes.
+          Object.assign(update, taken);
         }
 
         // The exit half of the trigger's signature, checked where a run completes —

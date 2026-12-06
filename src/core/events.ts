@@ -131,14 +131,18 @@ export type WorkflowEventPayload =
   | {
       type: "delivered";
       state: string;
-      /** The trigger id that resumed the park. */
+      /** The trigger id that was delivered. */
       trigger: string;
       /**
-       * The state the run continues in — the parked node itself, since a
-       * delivery resumes in place rather than routing an edge.
+       * The state the run continues in — the state it was in, since a
+       * delivery continues in place rather than routing an edge.
        */
       to: string;
       sessionId: string;
+      /** Whether the delivery resumed a park or was taken by a running turn. */
+      during: "park" | "turn";
+      /** The host's number for a delivery a running turn took. */
+      sequence?: number;
     }
   // The session was ended as a failure with `archmax_raise` — by its agent, a
   // grader or a code state: the session is `failed`, and a `state-leave`

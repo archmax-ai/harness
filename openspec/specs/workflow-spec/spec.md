@@ -868,8 +868,12 @@ entries and the tools blocks"), and no `*` entry reaches the advance.
 
 `settings` SHALL accept `model` (a non-empty model id every state of this workflow runs on),
 `timeoutMs` (default 15000 ms for sandbox execution),
-`memoryLimitBytes`, `maxPtcCalls` (integer at least 0, or `null`), `maxResultChars`, and
-`prompt_cache: { enabled?, ttl? }`; omitted fields take the runtime default. `tests` SHALL
+`memoryLimitBytes`, `maxPtcCalls` (integer at least 0, or `null`), `maxResultChars`,
+`prompt_cache: { enabled?, ttl? }`, and `context: { limit, keep }`, the workflow's context bound:
+both required, whole numbers of tokens, `limit` at least 10000 and `keep` positive, with no other
+key; a `keep` not below `limit` SHALL be a document-level error at `settings.context.keep`. Omitted
+fields take the runtime default, and an omitted `context` leaves summarisation at Deep Agents' own
+defaults. `tests` SHALL
 accept `maxConcurrency` (positive integer; a value above 1 is a document-level error because
 cases run sequentially), `caseTimeoutMs`, and, under the key `judge: { model?, modelOptions? }`,
 the model a case's `grade` assertion scores with, which `settings.model` SHALL NOT change and
@@ -894,6 +898,13 @@ no `extensions` block.
 - **THEN** `archmax validate` reports an unsupported contract naming `archmax-harness@3` as the
   supported set, and assembly fails closed; a spec with no `runtime` block resolves to
   `archmax-harness@3`
+
+#### Scenario: A context bound holds its two numbers in order
+
+- **WHEN** a spec declares `settings: { context: { limit: 20000, keep: 20000 } }`, or a `limit` of
+  9999, or a third key under `context`
+- **THEN** loading fails naming `settings.context.keep`, `settings.context.limit` or the unrecognized
+  key respectively, and `settings: { context: { limit: 60000, keep: 15000 } }` loads
 
 #### Scenario: No governance key hides in settings
 

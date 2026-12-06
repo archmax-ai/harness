@@ -9,6 +9,31 @@ Newest first. Each section says what changed and links to the guide that describ
 as it is today; the guides themselves describe only the present. Every release also has
 [GitHub release notes](https://github.com/archmax-ai/harness/releases) listing its pull requests.
 
+## 2.5.0
+
+For sessions that never end: events reach a working agent, and a workflow bounds its own context.
+
+- **`deliveries` on `createAgent`.** A host hands the runtime a `take(sessionId)` function, and a
+  running turn takes the session's pending deliveries before each model call of an agent state and
+  once more before it completes. Each is applied as a delivery into a park is, once, by the host's
+  `sequence`; the session reports the highest applied as `deliveredThrough`. The `delivered` event
+  gains `during` (`park` or `turn`) and `sequence`. See
+  [an event that arrives while the session is working](/guides/sessions/#an-event-that-arrives-while-the-session-is-working).
+- **`settings.context: { limit, keep }`.** A workflow declares, in tokens, when Deep Agents
+  summarises a session's older conversation and how much of the newest it keeps. Under a declared
+  bound the messages a summary covers also leave the stored conversation the next time the session
+  takes input, counted as `droppedMessages`. Without the key nothing changes. See
+  [bounding a long session](/guides/token-efficiency/#bounding-a-long-session).
+- **`messageCheckpoints: "whole"` on `createAgent`.** Deep Agents 1.17 checkpoints messages as
+  deltas. A host that reads raw checkpoints, or keeps only a session's newest one, asks for every
+  checkpoint to carry the whole list. See
+  [`messageCheckpoints`](/reference/public-api/#messagecheckpoints-what-a-checkpoint-carries).
+- **`parseWaitDuration` on `@archmax-ai/harness/spec`.** The grammar `archmax_wait` reads a
+  relative `until` in (`30m`, `2h`, `1d`), for a host that takes a span in the same spelling.
+- **An arrival's note stays small.** An `[event]` note carries a delivered value up to 400
+  characters and names a longer one with its length; the agent reads it with
+  `archmax_get_variables`. This also applies to a delivery into a park.
+
 ## 2.4.3
 
 A fix: Claude over an OpenAI-compatible endpoint caches the session's messages.

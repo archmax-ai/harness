@@ -31,6 +31,7 @@ import {
   asDecisionGraph,
   asModelCallResult,
   asStructuredTools,
+  wholeMessagesField,
   type AnyModelCallHandler,
   type AnyModelCallRequest,
   type CompiledAgentGraph,
@@ -61,6 +62,7 @@ import { createScriptExecutor } from "../sandbox/executor.js";
 import { createPtcToolGateway } from "../sandbox/ptc-gateway.js";
 import { createQuickJsSandboxRuntime } from "../sandbox/runtime.js";
 import { createInterpreter } from "../sandbox/tools.js";
+import { boundSummarization } from "../workflow/context-bound.js";
 import { createWorkflowInstrumentation, type StateModels } from "../workflow/middleware.js";
 import { resolveCodeScript, workflowPaths } from "../workflow/paths.js";
 import {
@@ -602,6 +604,8 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     ...(ctx.pricing ? { pricing: ctx.pricing } : {}),
     telemetry: ctx.telemetry,
     ...(input.child ? { child: true } : {}),
+    // A child session takes no delivery of its own: the session that called it does, at its own next model call.
+    ...(!input.child && params.deliveries ? { deliveries: params.deliveries } : {}),
     // Through the workspace, bound to the turn's session: what a `file` value names.
     entryKind: (path) => workspaceEntryKind(ctx.backend, path),
     entrySize: (path) => workspaceEntrySize(ctx.backend, path),
@@ -621,6 +625,10 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
       )
     : null;
 
+  // Without `delete`: Deep Agents' own recursive `delete` tool stays out, and
+  // `remove_file` is the agent's one way to delete a file.
+  const backend = withoutDeletion(ctx.backend);
+
   // The suspension site leads: it has to be the first middleware with an
   // `afterModel` hook, so its hook runs last after the model and the final
   // router honours its jumps (see `WorkflowInstrumentation`).
@@ -635,6 +643,8 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     ...(providerCacheMiddleware ? [providerCacheMiddleware] : []),
     // After the image reads, so the thread's markers land on the messages as sent.
     ...(threadCache ? [threadCache] : []),
+    // The workflow's context bound: Deep Agents' own summarisation, given the workflow's two numbers.
+    ...(target.contextBound ? [boundSummarization(target.contextBound, backend)] : []),
     ...(params.middleware ?? []),
   ];
 
@@ -651,9 +661,7 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     // The workflow's own model is the graph default; a state that declares its
     // own is switched onto it per call by the governance middleware.
     model: workflowModel,
-    // Without `delete`: Deep Agents' own recursive `delete` tool stays out, and
-    // `remove_file` is the agent's one way to delete a file.
-    backend: withoutDeletion(ctx.backend),
+    backend,
     // Deliberately no `skills`: upstream's section cannot vary per state; the
     // workflow middleware renders the active state's set instead.
     tools: [
@@ -668,7 +676,11 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     // the harness's prompt is the whole prefix; the upstream base prompt contradicts
     // the platform prompt and is dropped (layer order in `core/prompt.ts`).
     systemPrompt: { prefix: input.systemPrompt, base: null },
-    stateSchema: workflowStateSchema,
+    // Whole checkpoints where the host asked for them; Deep Agents' delta channel otherwise.
+    stateSchema:
+      params.messageCheckpoints === "whole"
+        ? workflowStateSchema.extend({ messages: wholeMessagesField() })
+        : workflowStateSchema,
     checkpointer: ctx.checkpointer,
     ...frameworkPassthrough(params),
   });

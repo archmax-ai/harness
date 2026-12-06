@@ -1,5 +1,5 @@
 import { AIMessage } from "@langchain/core/messages";
-import type { ToolMessage } from "@langchain/core/messages";
+import type { BaseMessage, ToolMessage } from "@langchain/core/messages";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import type { Graph } from "@langchain/core/runnables/graph";
 import type { StructuredTool } from "@langchain/core/tools";
@@ -11,7 +11,10 @@ import type {
   ToolCallHandler,
   ToolCallRequest,
 } from "langchain";
+import { MessagesZodMeta } from "@langchain/langgraph";
+import { withLangGraph } from "@langchain/langgraph/zod";
 import type { DeepAgent } from "deepagents";
+import { z } from "zod";
 import type { WorkflowStateFields } from "../workflow/state.js";
 
 /**
@@ -291,6 +294,37 @@ export async function sessionMessages(graph: Pick<CompiledAgentGraph, "getState"
     | undefined;
   const messages = state?.values?.messages;
   return Array.isArray(messages) ? messages : [];
+}
+
+/**
+ * How a session's messages are checkpointed.
+ *
+ * - `delta` — Deep Agents' own: a checkpoint carries `messages` only at a
+ *   snapshot, and the list is rebuilt by replaying the writes of the checkpoints
+ *   before it. A host has to keep that chain and read messages through the graph
+ *   ({@link sessionMessages}, `sessions.messageCount`).
+ * - `whole` — every checkpoint carries the whole list. For a host whose
+ *   checkpoint store keeps only a session's newest checkpoint, or reads one
+ *   directly.
+ */
+export type MessageCheckpoints = "delta" | "whole";
+
+/**
+ * The `messages` field of a state schema whose checkpoints carry the whole
+ * list: LangGraph's plain messages channel. Deep Agents adds its delta channel
+ * for every key its caller's schema leaves out, so declaring `messages` is what
+ * keeps a checkpoint whole.
+ *
+ * The default is on the field itself, not only in the registered meta: Deep
+ * Agents copies a zod field's reducer and takes the channel's starting value
+ * from the field. A reducer channel with no starting value keeps its first
+ * write as it arrived, so the session's first message would be stored without
+ * an id and appended again by the first hook that hands the state back.
+ */
+export function wholeMessagesField(): z.ZodTypeAny {
+  const field = z.custom<BaseMessage[]>().default(() => []);
+  // Typed loosely, as the workflow's own reduced fields are: the meta's update type is LangGraph's.
+  return withLangGraph(field as z.ZodType<unknown>, MessagesZodMeta as never) as z.ZodTypeAny;
 }
 
 // --- Compiled-graph introspection ------------------------------------------

@@ -34,6 +34,7 @@ import {
 } from "../core/messages.js";
 import { isMessageResume, type DecisionResolution, type TriggerDelivery } from "../sessions/resume.js";
 import type { WorkflowMachine } from "../machine/machine.js";
+import { GET_VARIABLES_TOOL } from "../machine/tool-names.js";
 import {
   normalizeTitle,
   TITLE_VARIABLE,
@@ -41,6 +42,7 @@ import {
   TRIGGER_VARIABLE,
   type VariableStore,
 } from "../machine/variables.js";
+import { withStoredBound } from "./context-bound.js";
 import type { HookSite } from "./on-error.js";
 import {
   currentWorkflowState,
@@ -195,7 +197,7 @@ export interface ParkContext {
 }
 
 /** Whether the last message is an AI message still carrying tool calls the tools node must answer. */
-function lastReplyCallsTools(messages: unknown[]): boolean {
+export function lastReplyCallsTools(messages: unknown[]): boolean {
   const last = messages[messages.length - 1] as { tool_calls?: unknown[] } | undefined;
   return last !== undefined && isAiMessage(last) && Array.isArray(last.tool_calls) && last.tool_calls.length > 0;
 }
@@ -308,7 +310,8 @@ export async function suspendIfParked(
   // answers (refuses) them first and the hook after it suspends.
   if (lastReplyCallsTools(messagesOf(state))) return undefined;
   const resume = interrupt(park.record) as unknown;
-  return applyResume(ctx, state, runtime, resume, site);
+  // The session takes input here: what a summary already covers leaves the stored conversation.
+  return withStoredBound(ctx.machine.contextBound, state, await applyResume(ctx, state, runtime, resume, site));
 }
 
 // --- Resuming -------------------------------------------------------------------
@@ -564,36 +567,58 @@ async function resumeDelegated(
   };
 }
 
+/** Where a delivery arrived: at the park it resumes, or in a turn that is running. */
+export type DeliveryArrival = "park" | "turn";
+
+/** How much of a delivered variable's value the arrival's note carries before it names the variable alone. */
+const NOTE_VALUE_MAX = 400;
+
+/** One delivered variable as the arrival's note says it: its value while that is short, else where to read it. */
+function describeDelivered(name: string, value: unknown): string {
+  const json = JSON.stringify(value) ?? "undefined";
+  return json.length <= NOTE_VALUE_MAX
+    ? `${name}=${json}`
+    : `${name} (${json.length} characters; read it with ${GET_VARIABLES_TOOL})`;
+}
+
 /**
- * A firing delivered into a wait park: the firing's variables as locked host
- * seeds (`title` and the delivered trigger's returns unlocked), the arrival in
- * the transcript and on the trail, the delivered id as the
- * run's current trigger — and the parked state continues in place. An id-less
- * firing is accepted: the delivery surface validated the park, and refusing a
- * resume the host committed to would leave the run parked forever.
+ * What a delivered firing commits, wherever it arrives: the firing's variables
+ * as locked host seeds (`title` and the delivered trigger's returns unlocked),
+ * the arrival in the transcript and on the trail, and the delivered id as the
+ * run's current trigger. The state continues in place. The one function a park's
+ * resume and a running turn's take both go through, so a state reads the two
+ * arrivals alike.
  */
-function applyDelivery(
+export function deliveryUpdate(
   ctx: ParkContext,
   state: unknown,
   runtime: unknown,
-  delivery: TriggerDelivery,
-  site: HookSite,
+  delivery: TriggerDelivery & { sequence?: number },
+  arrival: DeliveryArrival,
 ): WorkflowUpdate {
   const slug = currentWorkflowState(state, ctx.machine.entry);
   const sessionId = ctx.sessionIdOf(runtime);
   const deliveredId = (delivery.trigger?.id ?? "").trim();
-  ctx.emit({ type: "delivered", state: slug, trigger: deliveredId, to: slug, sessionId });
+  ctx.emit({
+    type: "delivered",
+    state: slug,
+    trigger: deliveredId,
+    to: slug,
+    sessionId,
+    during: arrival,
+    ...(delivery.sequence !== undefined ? { sequence: delivery.sequence } : {}),
+  });
 
   // Host seeds at a delivery boundary: locked, and marked `reseed` so a repeat
-  // park/deliver cycle can re-establish the same name. Only this path and the
-  // turn boundary set that marker, so no agent-reachable write bypasses a lock.
+  // delivery can re-establish the same name. Only this function and the turn
+  // boundary set that marker, so no agent-reachable write bypasses a lock.
   const delivered: VariableStore = {};
   // A return of the trigger delivered — the one in force from here — lands
   // unlocked: the run still has to be able to write its result.
   const returns = ctx.machine.returnsForTrigger(deliveredId) ?? [];
   for (const [name, value] of Object.entries(delivery.variables ?? {})) {
     // `title` is never locked. A malformed one is warned and skipped rather than
-    // thrown: dropping a whole resume over a bad label is the worse failure.
+    // thrown: dropping a whole delivery over a bad label is the worse failure.
     if (name === TITLE_VARIABLE) {
       const problem = titleWriteError(value);
       if (problem) {
@@ -611,27 +636,28 @@ function applyDelivery(
     const title = delivered[TITLE_VARIABLE]?.value;
     if (typeof title === "string") ctx.emit({ type: "title-set", title, state: slug });
   }
-  // The delivered firing is the resumed turn's cause (`args.trigger`, `${{trigger}}`); `entryState` is untouched.
+  // The delivered firing is the cause from here on (`args.trigger`, `${{trigger}}`); `entryState` is untouched.
   delivered[TRIGGER_VARIABLE] = { value: deliveredId, locked: true, reseed: true };
 
-  // The arrival in the transcript, the way a decision is recorded: the resumed state has to see what arrived.
+  // The arrival in the transcript, the way a decision is recorded: the state has
+  // to see what arrived. A long value is named, not carried: it is a variable to read.
   const summary = Object.entries(delivery.variables ?? {})
-    .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
+    .map(([name, value]) => describeDelivered(name, value))
     .join(", ");
   const detail = summary ? `: ${summary} (also readable as run variables)` : ".";
   // A person's message that came with the firing: the one runtime-appended
   // human message besides a reply, written in the same update as the arrival so
-  // the two cannot be split by a crash or land on a park that is gone.
+  // the two cannot be split by a crash.
   const said = (delivery.message ?? "").trim();
   if (said) {
     ctx.emit({ type: "park-message", state: slug, sessionId, direction: "inbound", text: said });
   }
-  ctx.emit({ type: "state-enter", state: slug });
+  const when = arrival === "park" ? `while the run waited in '${slug}'` : `while you were working in '${slug}'`;
   return {
     messages: [
       ...runtimeNote(
         "event",
-        `[event] '${deliveredId}' arrived while the run waited in '${slug}'${detail} ` +
+        `[event] '${deliveredId}' arrived ${when}${detail} ` +
           `You are still in '${slug}'; continue from here.` +
           (said ? " The person's message that came with it follows." : ""),
       ),
@@ -639,12 +665,32 @@ function applyDelivery(
     ],
     variables: delivered,
     trigger: { id: deliveredId },
+    auditTrail: [{ to: slug, kind: "trigger", reason: deliveredId, ts: Date.now() } satisfies TrailStep],
+  };
+}
+
+/**
+ * A firing delivered into a wait park: what every delivery commits
+ * ({@link deliveryUpdate}), and the park it resumes is over. An id-less firing
+ * is accepted: the delivery surface validated the park, and refusing a resume
+ * the host committed to would leave the run parked forever.
+ */
+function applyDelivery(
+  ctx: ParkContext,
+  state: unknown,
+  runtime: unknown,
+  delivery: TriggerDelivery,
+  site: HookSite,
+): WorkflowUpdate {
+  const arrived = deliveryUpdate(ctx, state, runtime, delivery, "park");
+  ctx.emit({ type: "state-enter", state: currentWorkflowState(state, ctx.machine.entry) });
+  return {
+    ...arrived,
     pendingInput: null,
     status: WORKFLOW_STATUSES.running,
     parkPhase: null,
     replyOnly: null,
     ...NO_PENDING_FAILURE,
-    auditTrail: [{ to: slug, kind: "trigger", reason: deliveredId, ts: Date.now() } satisfies TrailStep],
     ...continueToModel(site),
   };
 }

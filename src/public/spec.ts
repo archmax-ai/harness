@@ -53,6 +53,9 @@ export {
   workflowSkillsConfigSchema,
   machineSettingsSchema,
   machinePromptCacheSettingsSchema,
+  machineContextSettingsSchema,
+  /** The smallest `settings.context.limit` a workflow may declare, in tokens. */
+  CONTEXT_LIMIT_MIN,
   workflowTestsConfigSchema,
   runtimeMetadataSchema,
   /** The loose slot for host metadata at the root and on a state. */
@@ -85,6 +88,7 @@ export type {
   WorkflowSkillsConfig,
   MachineSettings,
   MachinePromptCacheSettings,
+  MachineContextSettings,
   WorkflowTestsConfig,
   RuntimeMetadata,
   TriggerDeclaration,
@@ -162,6 +166,11 @@ export {
   /** The one conformance rule: each missing name and each non-conforming value, as issues. */
   signatureValueIssues,
 } from "../machine/signature.js";
+
+export {
+  /** The milliseconds a duration in `archmax_wait`'s `until` grammar names (`30m`, `2h`, `1d`), or `undefined`. */
+  parseWaitDuration,
+} from "../machine/wait-duration.js";
 export type {
   SignatureEntry,
   SignatureType,

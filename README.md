@@ -261,6 +261,8 @@ The refund example needs your two tools, so it runs from your code. See the
 - [Testing](https://harness.archmax.ai/guides/testing/): cases for `archmax test`
 - [Public API](https://harness.archmax.ai/reference/public-api/): `createAgent`, outcomes, events
 - [Tools through several connections](https://harness.archmax.ai/reference/public-api/#toolconnections-one-tool-through-several-connections): one tool, two APIs or mailboxes, each governed on its own
+- [Events for a working session](https://harness.archmax.ai/guides/sessions/#an-event-that-arrives-while-the-session-is-working): a running turn takes what arrived, each delivery once
+- [Bounding a long session](https://harness.archmax.ai/guides/token-efficiency/#bounding-a-long-session): `settings.context` says when the conversation is summarised and what is kept
 
 ### Tracing
 
