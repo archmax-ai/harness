@@ -302,8 +302,8 @@ export type WorkflowEventPayload =
        */
       returns?: string[];
     }
-  // Token accounting for one turn, from the provider's own usage metadata. Cache
-  // counts are zero when a provider reports none; `costUsd` is absent (never
+  // Token accounting for one model call, from the provider's own usage metadata.
+  // Cache counts are zero when a provider reports none; `costUsd` is absent (never
   // zero) when the model is unpriced. Totals are the caller's to aggregate —
   // `createUsageTracker` does it per session. See `core/usage.ts`.
   | {
@@ -315,6 +315,12 @@ export type WorkflowEventPayload =
       cacheCreationTokens?: number;
       model?: string;
       costUsd?: number;
+      /**
+       * Set on a call that is not the state's own: one made around it, whose
+       * answer is no message of the session, such as Deep Agents' summary of
+       * the older conversation. See `core/usage-meter.ts`.
+       */
+      auxiliary?: true;
     }
   // The resolved model-facing payload shape for this assembly: the prompt-cache
   // mechanism resolved for the model, and any built-in tools the assembly

@@ -45,6 +45,7 @@ import type { SkillPrefixes, SkillRegistry } from "../core/skills.js";
 import { TOOL_MOCK_MIDDLEWARE_NAME } from "../core/tool-mocks.js";
 import { withoutDeletion } from "../core/workspace-router.js";
 import type { PricingTable, UsageTracker } from "../core/usage.js";
+import { UsageMeter } from "../core/usage-meter.js";
 import type { Telemetry } from "../core/telemetry.js";
 import type { Workspace } from "../core/workspace.js";
 import type { MountPrefixes } from "../core/zones.js";
@@ -582,6 +583,14 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     });
   }
 
+  // Reads the model calls made around a state's own (a summary of the older
+  // conversation); a call whose answer names no model is priced as this machine's.
+  const meterModel = modelIdOf(workflowModel) || undefined;
+  const usageMeter = new UsageMeter({
+    ...(ctx.pricing ? { pricing: ctx.pricing } : {}),
+    ...(meterModel ? { modelId: meterModel } : {}),
+  });
+
   const instrumentation = createWorkflowInstrumentation({
     machine: target,
     codeExecutor,
@@ -602,6 +611,7 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     trigger: { id: defaultTrigger.id },
     seededVariables,
     ...(ctx.pricing ? { pricing: ctx.pricing } : {}),
+    usageMeter,
     telemetry: ctx.telemetry,
     ...(input.child ? { child: true } : {}),
     // A child session takes no delivery of its own: the session that called it does, at its own next model call.
@@ -646,6 +656,8 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     // The workflow's context bound: Deep Agents' own summarisation, given the workflow's two numbers.
     ...(target.contextBound ? [boundSummarization(target.contextBound, backend)] : []),
     ...(params.middleware ?? []),
+    // Last: around the state's own model call and nothing else.
+    instrumentation.modelCallMiddleware,
   ];
 
   // One tool per sibling this machine's allow lists name.
@@ -695,6 +707,7 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     bindSession: sessionBinder(ctx),
     entryState: target.entry,
     telemetry: { telemetry: ctx.telemetry, workflow: input.workflow, stateType: (slug) => target.stateType(slug) },
+    meter: usageMeter,
   });
   return {
     graph,

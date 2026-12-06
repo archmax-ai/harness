@@ -28,6 +28,12 @@ For sessions that never end: events reach a working agent, and a workflow bounds
   deltas. A host that reads raw checkpoints, or keeps only a session's newest one, asks for every
   checkpoint to carry the whole list. See
   [`messageCheckpoints`](/reference/public-api/#messagecheckpoints-what-a-checkpoint-carries).
+- **Every model call of a turn is metered.** A call made around a state's own, whose answer is no
+  message of the session, used to go unreported: Deep Agents' summary of the older conversation
+  above all, which a context bound makes frequent. Each is now a `model-usage` event flagged
+  `auxiliary: true`, priced like any other and counted in the session's `usage`. A host that sums
+  the events needs no change. See
+  [which calls are reported](/guides/token-efficiency/#which-calls-are-reported).
 - **`parseWaitDuration` on `@archmax-ai/harness/spec`.** The grammar `archmax_wait` reads a
   relative `until` in (`30m`, `2h`, `1d`), for a host that takes a span in the same spelling.
 - **An arrival's note stays small.** An `[event]` note carries a delivered value up to 400

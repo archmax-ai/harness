@@ -231,13 +231,24 @@ export class ScriptedModel extends BaseChatModel<BaseChatModelCallOptions> {
 export class SummarizingModel extends ScriptedModel {
   /** How many summaries were asked for. */
   summaries = 0;
+  /** What each summary call reports it consumed; unset, a summary reports no usage. */
+  summaryUsage?: ScriptedUsage;
 
   override async _generate(messages: BaseMessage[]): Promise<ChatResult> {
     const asked = messages.length === 1 ? contentToString(messages[0]!.content) : "";
     if (!asked.includes("conversation summarizer")) return super._generate(messages);
     this.summaries += 1;
     const text = `SUMMARY ${this.summaries}`;
-    return { generations: [{ text, message: new AIMessage(text) }] };
+    const usage = this.summaryUsage
+      ? {
+          usage_metadata: {
+            input_tokens: this.summaryUsage.input,
+            output_tokens: this.summaryUsage.output,
+            total_tokens: this.summaryUsage.input + this.summaryUsage.output,
+          },
+        }
+      : {};
+    return { generations: [{ text, message: new AIMessage({ content: text, ...usage }) }] };
   }
 }
 
