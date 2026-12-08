@@ -24,15 +24,10 @@ afterEach(cleanupWorkspaces);
 
 const RUNTIME = { engine: "archmax-harness", version: "3" };
 
-function spec(context?: { limit: number; keep: number }): Record<string, unknown> {
-  return {
-    runtime: RUNTIME,
-    ...(context ? { settings: { context } } : {}),
-    states: { inbox: { triggers: { manual: null } } },
-  };
+function spec(): Record<string, unknown> {
+  return { runtime: RUNTIME, states: { inbox: { triggers: { manual: null } } } };
 }
 
-const BOUND = { limit: 10_000, keep: 2_000 };
 const OWN = { input: 100, output: 10 };
 const SUMMARY = { input: 9_000, output: 300 };
 
@@ -58,7 +53,7 @@ describe("a summary of the older conversation", () => {
   it("is reported under the state it was made in, flagged, before the call it was made for", async () => {
     const model = new SummarizingModel([]);
     model.summaryUsage = SUMMARY;
-    const { agent, events } = await assemble(workspaceWith(spec(BOUND)), { model });
+    const { agent, events } = await assemble(workspaceWith(spec()), { model });
 
     const turns = await converseUntilSummarised(agent, model);
 
@@ -77,7 +72,7 @@ describe("a summary of the older conversation", () => {
   it("is counted in the session's total and in the turn's outcome", async () => {
     const model = new SummarizingModel([]);
     model.summaryUsage = SUMMARY;
-    const { agent } = await assemble(workspaceWith(spec(BOUND)), { model });
+    const { agent } = await assemble(workspaceWith(spec()), { model });
 
     const turns = await converseUntilSummarised(agent, model);
 
@@ -93,7 +88,7 @@ describe("a summary of the older conversation", () => {
   it("is priced as the workflow's model when its answer names none", async () => {
     const model = new SummarizingModel([], { model: "house-model" });
     model.summaryUsage = { input: 1_000_000, output: 0 };
-    const { agent, events } = await assemble(workspaceWith(spec(BOUND)), {
+    const { agent, events } = await assemble(workspaceWith(spec()), {
       model,
       params: { pricing: { "house-model": { input: 2, output: 8 } } },
     });
@@ -119,7 +114,7 @@ describe("a summary of the older conversation", () => {
     }
     const model = new FailsAfterSummary([]);
     model.summaryUsage = SUMMARY;
-    const { agent, events } = await assemble(workspaceWith(spec(BOUND)), { model });
+    const { agent, events } = await assemble(workspaceWith(spec()), { model });
 
     let turns = 0;
     let failure: unknown;
@@ -171,7 +166,7 @@ describe("a model call a host's middleware makes of its own", () => {
 
 describe("a call the runtime accounts for itself", () => {
   it("is reported once: a state's own calls, with nothing summarised", async () => {
-    const { agent, events } = await assemble(workspaceWith(spec(BOUND)), {
+    const { agent, events } = await assemble(workspaceWith(spec()), {
       turns: [
         { reply: "one", usage: OWN },
         { reply: "two", usage: OWN },

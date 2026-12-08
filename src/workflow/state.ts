@@ -282,12 +282,6 @@ const workflowStateFields = {
    * over twice — a worker lost between the apply and its report — lands once.
    */
   deliveredThrough: z.number().optional(),
-  /**
-   * How many messages have left the stored conversation under the workflow's
-   * context bound, over the session's life: what a host that keeps an index
-   * into the stored conversation corrects it by.
-   */
-  droppedMessages: z.number().optional(),
   parkPhase: parkPhaseSchema.nullable().optional(),
   /**
    * This model call is a reply-only turn: one text reply, every tool call refused. Set by both

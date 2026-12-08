@@ -9,6 +9,17 @@ Newest first. Each section says what changed and links to the guide that describ
 as it is today; the guides themselves describe only the present. Every release also has
 [GitHub release notes](https://github.com/archmax-ai/harness/releases) listing its pull requests.
 
+## 2.6.0
+
+A workflow no longer declares its own context bound.
+
+- **`settings.context` is removed.** A workflow that declares it fails to load, naming the key.
+  Deep Agents summarises a session's older conversation at its own defaults, and the stored
+  conversation stays whole, so `SessionSummary.droppedMessages` is gone too, with
+  `machineContextSettingsSchema`, `MachineContextSettings` and `CONTEXT_LIMIT_MIN` on
+  `@archmax-ai/harness/spec`. A host whose sessions need to remember more than their conversation
+  keeps that in a store of its own. See [a long session](/guides/token-efficiency/#a-long-session).
+
 ## 2.5.0
 
 For sessions that never end: events reach a working agent, and a workflow bounds its own context.
@@ -22,8 +33,7 @@ For sessions that never end: events reach a working agent, and a workflow bounds
 - **`settings.context: { limit, keep }`.** A workflow declares, in tokens, when Deep Agents
   summarises a session's older conversation and how much of the newest it keeps. Under a declared
   bound the messages a summary covers also leave the stored conversation the next time the session
-  takes input, counted as `droppedMessages`. Without the key nothing changes. See
-  [bounding a long session](/guides/token-efficiency/#bounding-a-long-session).
+  takes input, counted as `droppedMessages`. Without the key nothing changes. Removed in 2.6.0.
 - **`messageCheckpoints: "whole"` on `createAgent`.** Deep Agents 1.17 checkpoints messages as
   deltas. A host that reads raw checkpoints, or keeps only a session's newest one, asks for every
   checkpoint to carry the whole list. See

@@ -214,7 +214,7 @@ const agent = await createAgent({
 | `parked`, `decided`, `delivered`, `raised`, `state-error-routed` | Parks, decisions, deliveries, raises and `on_error` routes. `delivered` carries `during` (`park` or `turn`) and, for one a running turn took, your `sequence`. |
 | `tool-called`, `tool-result`, `tool-blocked` | Every governed call, `archmax_advance` included, grouped by `callId`. A code state's calls carry `origin: "script"`. |
 | `agent-text-delta`, `agent-text` | Streamed text and the complete message, grouped by `messageId`. A grader's tokens never stream. |
-| `model-usage` | The provider's token counts per model call (a grader's under its state), with `costUsd` when priced. `auxiliary: true` marks a call that is not the state's own, such as the summary of the older conversation a context bound causes: meter it, and leave it out where you count answers. |
+| `model-usage` | The provider's token counts per model call (a grader's under its state), with `costUsd` when priced. `auxiliary: true` marks a call that is not the state's own, such as Deep Agents' summary of the older conversation: meter it, and leave it out where you count answers. |
 | `variables-set`, `title-set` | Variable writes, by name; the session's `title`, with its value. |
 | `sub-workflow-start`, `sub-workflow-result` | A child session's dispatch and its result. |
 | `warning`, `skills-loaded`, `graph-topology`, `prompt-shaping` | Diagnostics. |

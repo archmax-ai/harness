@@ -36,7 +36,6 @@ import {
   type AllowEntry,
   type ForbidEntry,
   type HarnessSettings,
-  type MachineContextSettings,
   type MachineSpec,
   type MachineTransition,
   type StateType,
@@ -247,11 +246,6 @@ export class WorkflowMachine {
   /** Whether this machine is out of service (see {@link specDisabled}). */
   get disabled(): boolean {
     return specDisabled(this.spec);
-  }
-
-  /** The context bound this workflow declares (`settings.context`), when it declares one. */
-  get contextBound(): MachineContextSettings | undefined {
-    return this.spec.settings?.context;
   }
 
   /** Runtime knobs from `settings`, defaults applied. */

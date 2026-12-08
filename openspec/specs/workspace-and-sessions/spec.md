@@ -653,8 +653,9 @@ own call. A plain agent's turns SHALL carry no meter.
 
 #### Scenario: A summary of the older conversation is reported
 
-- **WHEN** a workflow declaring a context bound passes its limit, and Deep Agents summarises the
-  older conversation before a state's model call, the summary call reporting usage
+- **WHEN** a session's conversation passes the point at which Deep Agents summarises by default,
+  and Deep Agents summarises the older conversation before a state's model call, the summary call
+  reporting usage
 - **THEN** a `model-usage` event with `auxiliary: true` and the summary's counts precedes the event
   of the state's own call, both name the state, and `sessions.get(id).usage` and the turn's
   `Outcome.usage` hold the sum

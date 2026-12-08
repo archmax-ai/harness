@@ -177,7 +177,6 @@ states:
 | `settings.model` | The model id every state runs on, over the endpoint the host configured. It overrides `ARCHMAX_MODEL`. An id only: a mapping with `temperature` is a load error. |
 | `settings.timeoutMs` | Bounds one sandbox evaluation (default 15000): an `archmax_eval` or `archmax_run` call, or a code state's whole script. `memoryLimitBytes`, `maxPtcCalls` and `maxResultChars` bound it too. |
 | `settings.prompt_cache` | `{ enabled, ttl: 5m \| 1h }`: provider prompt caching, on by default. |
-| `settings.context` | `{ limit, keep }`, both required, in estimated tokens: once a model call would pass `limit` (conversation, prompt and tools together), the older conversation is summarised and the newest `keep` stays word for word. `limit` is at least 10000 and `keep` is below it. Declare it for a workflow whose sessions live long, such as one that parks and is delivered to again and again; leave it out otherwise. Under a bound, the session also stops storing what a summary covers. |
 | `tests` | The case suite: `maxConcurrency` (only `1`), `caseTimeoutMs` (default 120000, per case) and `judge`, which `grade:` requires (`{}` is the env model; or `{ model, modelOptions: { temperature, maxTokens } }`). |
 | `tools` | `allow_always` and `forbid_always`: [Tool governance](#tool-governance). |
 | `skills` | `allow_always` and `forbid_always`, by slug: [Skill governance](#skill-governance). |
