@@ -661,33 +661,10 @@ describe("document-level rules", () => {
     expect(issues[0]?.message).toContain("must be a model id string");
   });
 
-  it("accepts a context bound and reads its two numbers", () => {
-    const result = parseMachineSpec({ ...MINIMAL, settings: { context: { limit: 60_000, keep: 15_000 } } });
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.spec.settings?.context).toEqual({ limit: 60_000, keep: 15_000 });
-  });
-
-  it("holds a context bound's keep below its limit, and its limit to the smallest", () => {
-    const equal = issuesFor({ ...MINIMAL, settings: { context: { limit: 20_000, keep: 20_000 } } });
-    expect(equal).toHaveLength(1);
-    expect(equal[0]?.path).toBe("settings.context.keep");
-    expect(equal[0]?.message).toContain("'keep' (20000) must be below 'limit' (20000)");
-
-    const small = issuesFor({ ...MINIMAL, settings: { context: { limit: 9_999, keep: 1_000 } } });
-    expect(small[0]?.path).toBe("settings.context.limit");
-    expect(small[0]?.message).toContain("at least 10000");
-
-    const fraction = issuesFor({ ...MINIMAL, settings: { context: { limit: 20_000.5, keep: 0 } } });
-    expect(fraction.map((issue) => issue.path).sort()).toEqual(["settings.context.keep", "settings.context.limit"]);
-  });
-
-  it("rejects an unknown key under a context bound, and a bound with a number missing", () => {
-    const unknown = issuesFor({ ...MINIMAL, settings: { context: { limit: 20_000, keep: 5_000, prompt: "x" } } });
-    expect(unknown[0]?.path).toBe("settings.context");
-    expect(unknown[0]?.message).toContain('Unrecognized key: "prompt"');
-
-    const missing = issuesFor({ ...MINIMAL, settings: { context: { limit: 20_000 } } });
-    expect(missing[0]?.path).toBe("settings.context.keep");
+  it("rejects a context bound in settings: summarisation is Deep Agents' own", () => {
+    const issues = issuesFor({ ...MINIMAL, settings: { context: { limit: 60_000, keep: 15_000 } } });
+    expect(issues[0]?.path).toBe("settings");
+    expect(issues[0]?.message).toContain('Unrecognized key: "context"');
   });
 
   it("reports a malformed guard reference by its entry", () => {

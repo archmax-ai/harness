@@ -777,22 +777,6 @@ export const machinePromptCacheSettingsSchema = z
   .object({ enabled: z.boolean().optional(), ttl: z.string().optional() })
   .strict();
 
-/**
- * The smallest `settings.context.limit`. Under it the summary, the prompt's own
- * prefix and the tools' definitions leave a state too little room to work in.
- */
-export const CONTEXT_LIMIT_MIN = 10_000;
-
-const CONTEXT_LIMIT = `must be a whole number of tokens, at least ${CONTEXT_LIMIT_MIN}`;
-
-/** @see MachineContextSettings — `keep` below `limit` is held by {@link refineSpec}. */
-export const machineContextSettingsSchema = z
-  .object({
-    limit: z.number({ error: CONTEXT_LIMIT }).int(CONTEXT_LIMIT).min(CONTEXT_LIMIT_MIN, CONTEXT_LIMIT),
-    keep: positiveInt,
-  })
-  .strict();
-
 /** @see MachineSettings — delegation bounds are the dispatcher's configuration, not settings here. */
 export const machineSettingsSchema = z
   .object({
@@ -802,7 +786,6 @@ export const machineSettingsSchema = z
     maxPtcCalls: z.number().int().min(0).nullable().optional(),
     maxResultChars: z.number().int().positive().optional(),
     prompt_cache: machinePromptCacheSettingsSchema.optional(),
-    context: machineContextSettingsSchema.optional(),
   })
   .strict();
 
@@ -1082,16 +1065,6 @@ export function refineSpec(spec: Spec): SpecSchemaIssue[] {
     issue(
       "states",
       "Workflow has no start state; declare a `triggers` mapping on at least one state (e.g. `triggers: { manual: }`)",
-    );
-  }
-
-  // What stays word for word has to fit under the size that starts a summary.
-  const context = spec.settings?.context;
-  if (context && context.keep >= context.limit) {
-    issue(
-      "settings.context.keep",
-      `'keep' (${context.keep}) must be below 'limit' (${context.limit}): it is how much of the newest ` +
-        `conversation stays word for word once the conversation passes 'limit' and its older part is summarised.`,
     );
   }
 

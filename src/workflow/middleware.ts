@@ -54,7 +54,6 @@ import { closingTurn, servePark, suspendIfParked, type ParkContext } from "./par
 import { takeDeliveries, type DeliveryContext } from "./deliveries.js";
 import type { DeliverySource } from "../sessions/resume.js";
 import { openTurn } from "./turn-boundary.js";
-import { summarizationStateFields, withStoredBound } from "./context-bound.js";
 import {
   budgetExhaustedReason,
   buildRunnableConfig,
@@ -243,10 +242,6 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
     ...(files ? { files } : {}),
   };
 
-  // The two sites where a session takes input drop what a summary covers, so
-  // under a bound their hooks are handed Deep Agents' record of it as well.
-  const stateSchema = machine.contextBound ? workflowStateSchema.extend(summarizationStateFields) : workflowStateSchema;
-
   /**
    * The suspension site. Its `beforeModel` runs first of all before-model hooks
    * and its `afterModel` last of all after-model hooks, so by the time it looks
@@ -256,7 +251,7 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
    */
   const parkMiddleware = createMiddleware({
     name: "WorkflowParkMiddleware",
-    stateSchema,
+    stateSchema: workflowStateSchema,
     beforeModel: {
       canJumpTo: ["end"],
       hook: async (state: WorkflowRequestState, runtime: FrameworkRuntime) =>
@@ -271,20 +266,13 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
 
   const middleware = createMiddleware({
     name: "WorkflowMiddleware",
-    stateSchema,
+    stateSchema: workflowStateSchema,
 
     // The turn boundary: once per invoke, never on a resume.
     beforeAgent: {
       canJumpTo: ["end"],
       hook: async (state: WorkflowRequestState, runtime: FrameworkRuntime) =>
-        asHookResult(
-          // The session takes input here: what a summary already covers leaves the stored conversation.
-          withStoredBound(
-            machine.contextBound,
-            state,
-            await openTurn(turnCtx, state, runtime as { configurable?: Record<string, unknown> }),
-          ),
-        ),
+        asHookResult(await openTurn(turnCtx, state, runtime as { configurable?: Record<string, unknown> })),
     },
 
     beforeModel: {

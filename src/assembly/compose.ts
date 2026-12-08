@@ -63,7 +63,6 @@ import { createScriptExecutor } from "../sandbox/executor.js";
 import { createPtcToolGateway } from "../sandbox/ptc-gateway.js";
 import { createQuickJsSandboxRuntime } from "../sandbox/runtime.js";
 import { createInterpreter } from "../sandbox/tools.js";
-import { boundSummarization } from "../workflow/context-bound.js";
 import { createWorkflowInstrumentation, type StateModels } from "../workflow/middleware.js";
 import { resolveCodeScript, workflowPaths } from "../workflow/paths.js";
 import {
@@ -653,8 +652,6 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     ...(providerCacheMiddleware ? [providerCacheMiddleware] : []),
     // After the image reads, so the thread's markers land on the messages as sent.
     ...(threadCache ? [threadCache] : []),
-    // The workflow's context bound: Deep Agents' own summarisation, given the workflow's two numbers.
-    ...(target.contextBound ? [boundSummarization(target.contextBound, backend)] : []),
     ...(params.middleware ?? []),
     // Last: around the state's own model call and nothing else.
     instrumentation.modelCallMiddleware,

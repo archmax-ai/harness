@@ -42,7 +42,6 @@ import {
   TRIGGER_VARIABLE,
   type VariableStore,
 } from "../machine/variables.js";
-import { withStoredBound } from "./context-bound.js";
 import type { HookSite } from "./on-error.js";
 import {
   currentWorkflowState,
@@ -310,8 +309,7 @@ export async function suspendIfParked(
   // answers (refuses) them first and the hook after it suspends.
   if (lastReplyCallsTools(messagesOf(state))) return undefined;
   const resume = interrupt(park.record) as unknown;
-  // The session takes input here: what a summary already covers leaves the stored conversation.
-  return withStoredBound(ctx.machine.contextBound, state, await applyResume(ctx, state, runtime, resume, site));
+  return applyResume(ctx, state, runtime, resume, site);
 }
 
 // --- Resuming -------------------------------------------------------------------

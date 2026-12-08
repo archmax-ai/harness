@@ -53,9 +53,6 @@ export {
   workflowSkillsConfigSchema,
   machineSettingsSchema,
   machinePromptCacheSettingsSchema,
-  machineContextSettingsSchema,
-  /** The smallest `settings.context.limit` a workflow may declare, in tokens. */
-  CONTEXT_LIMIT_MIN,
   workflowTestsConfigSchema,
   runtimeMetadataSchema,
   /** The loose slot for host metadata at the root and on a state. */
@@ -88,7 +85,6 @@ export type {
   WorkflowSkillsConfig,
   MachineSettings,
   MachinePromptCacheSettings,
-  MachineContextSettings,
   WorkflowTestsConfig,
   RuntimeMetadata,
   TriggerDeclaration,
