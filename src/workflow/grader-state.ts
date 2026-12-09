@@ -27,6 +27,7 @@ import { contentToString, isAiMessage } from "../core/messages.js";
 import type { WorkflowEventEmitter } from "../core/events.js";
 import { Telemetry, toolOutcomeOf, type ToolOutcome } from "../core/telemetry.js";
 import { addSummaries, extractUsage, summarizeUsage, type PricingTable, type UsageSummary } from "../core/usage.js";
+import { accountedCall } from "../core/usage-meter.js";
 import type { WorkflowMachine } from "../machine/machine.js";
 import { ADVANCE_TOOL, GET_HISTORY_TOOL, RAISE_TOOL, isWorkflowToolName } from "../machine/tool-names.js";
 import { resolveArguments } from "../machine/variables.js";
@@ -161,7 +162,8 @@ export async function runGraderState(run: GraderStateRun): Promise<{ error?: str
       const onExpiry = () => span.expire();
       expiry?.addEventListener("abort", onExpiry, { once: true });
       try {
-        const answer = await context.with(span.context, () => handler(request));
+        // Accounted below, from the message the call returns: the session's meter passes it by.
+        const answer = await accountedCall(() => context.with(span.context, () => handler(request)));
         span.settle(answer);
         return answer;
       } catch (err) {

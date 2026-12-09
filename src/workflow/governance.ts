@@ -70,8 +70,7 @@ export { buildRunnableConfig } from "./runtime-config.js";
  * cacheable; none of it widens what the kernel permits.
  */
 /**
- * Which model a state's calls run on, and the prompt-cache mechanism that model
- * uses. Resolved once per composition (`resolveStateModels`) from what the spec
+ * Which model a state's calls run on. Resolved once per composition (`resolveStateModels`) from what the spec
  * declares; a state with nothing of its own is absent from `modelFor`, so the
  * graph's own model — the workflow's — is what runs.
  */

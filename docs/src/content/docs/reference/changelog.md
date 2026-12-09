@@ -9,10 +9,10 @@ Newest first. Each section says what changed and links to the guide that describ
 as it is today; the guides themselves describe only the present. Every release also has
 [GitHub release notes](https://github.com/archmax-ai/harness/releases) listing its pull requests.
 
-## 2.5.0
+## 2.7.0
 
 The model calls the Responses API, LangChain keeps its reasoning, and the endpoint does the
-caching. Upgrading from 2.4 is [three steps](#migrating-from-24).
+caching. Upgrading from 2.6 is [three steps](#migrating-from-26).
 
 ### Breaking changes
 
@@ -33,13 +33,54 @@ caching. Upgrading from 2.4 is [three steps](#migrating-from-24).
   LiteLLM, its `enable_anthropic_prompt_caching` caches Claude. See
   [prompt caching](/guides/token-efficiency/#prompt-caching).
 
-### Migrating from 2.4
+### Migrating from 2.6
 
 1. **Delete the caching settings.** Remove `settings.prompt_cache` from every `workflow.yaml`, the
    `promptCache` option from `createAgent`, and `ARCHMAX_PROMPT_CACHE*` from your environment.
 2. **Cache Claude at the endpoint.** Behind LiteLLM, set `enable_anthropic_prompt_caching: true`
    under `litellm_settings` (see [Behind LiteLLM](/reference/configuration/#behind-litellm)).
 3. **On an endpoint without `/v1/responses`, set `ARCHMAX_API_MODE=chat`.**
+
+## 2.6.0
+
+A workflow no longer declares its own context bound.
+
+- **`settings.context` is removed.** A workflow that declares it fails to load, naming the key.
+  Deep Agents summarises a session's older conversation at its own defaults, and the stored
+  conversation stays whole, so `SessionSummary.droppedMessages` is gone too, with
+  `machineContextSettingsSchema`, `MachineContextSettings` and `CONTEXT_LIMIT_MIN` on
+  `@archmax-ai/harness/spec`. A host whose sessions need to remember more than their conversation
+  keeps that in a store of its own. See [a long session](/guides/token-efficiency/#a-long-session).
+
+## 2.5.0
+
+For sessions that never end: events reach a working agent, and a workflow bounds its own context.
+
+- **`deliveries` on `createAgent`.** A host hands the runtime a `take(sessionId)` function, and a
+  running turn takes the session's pending deliveries before each model call of an agent state and
+  once more before it completes. Each is applied as a delivery into a park is, once, by the host's
+  `sequence`; the session reports the highest applied as `deliveredThrough`. The `delivered` event
+  gains `during` (`park` or `turn`) and `sequence`. See
+  [an event that arrives while the session is working](/guides/sessions/#an-event-that-arrives-while-the-session-is-working).
+- **`settings.context: { limit, keep }`.** A workflow declares, in tokens, when Deep Agents
+  summarises a session's older conversation and how much of the newest it keeps. Under a declared
+  bound the messages a summary covers also leave the stored conversation the next time the session
+  takes input, counted as `droppedMessages`. Without the key nothing changes. Removed in 2.6.0.
+- **`messageCheckpoints: "whole"` on `createAgent`.** Deep Agents 1.17 checkpoints messages as
+  deltas. A host that reads raw checkpoints, or keeps only a session's newest one, asks for every
+  checkpoint to carry the whole list. See
+  [`messageCheckpoints`](/reference/public-api/#messagecheckpoints-what-a-checkpoint-carries).
+- **Every model call of a turn is metered.** A call made around a state's own, whose answer is no
+  message of the session, used to go unreported: Deep Agents' summary of the older conversation
+  above all, which a context bound makes frequent. Each is now a `model-usage` event flagged
+  `auxiliary: true`, priced like any other and counted in the session's `usage`. A host that sums
+  the events needs no change. See
+  [which calls are reported](/guides/token-efficiency/#which-calls-are-reported).
+- **`parseWaitDuration` on `@archmax-ai/harness/spec`.** The grammar `archmax_wait` reads a
+  relative `until` in (`30m`, `2h`, `1d`), for a host that takes a span in the same spelling.
+- **An arrival's note stays small.** An `[event]` note carries a delivered value up to 400
+  characters and names a longer one with its length; the agent reads it with
+  `archmax_get_variables`. This also applies to a delivery into a park.
 
 ## 2.4.3
 

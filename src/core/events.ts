@@ -131,14 +131,18 @@ export type WorkflowEventPayload =
   | {
       type: "delivered";
       state: string;
-      /** The trigger id that resumed the park. */
+      /** The trigger id that was delivered. */
       trigger: string;
       /**
-       * The state the run continues in — the parked node itself, since a
-       * delivery resumes in place rather than routing an edge.
+       * The state the run continues in — the state it was in, since a
+       * delivery continues in place rather than routing an edge.
        */
       to: string;
       sessionId: string;
+      /** Whether the delivery resumed a park or was taken by a running turn. */
+      during: "park" | "turn";
+      /** The host's number for a delivery a running turn took. */
+      sequence?: number;
     }
   // The session was ended as a failure with `archmax_raise` — by its agent, a
   // grader or a code state: the session is `failed`, and a `state-leave`
@@ -298,8 +302,8 @@ export type WorkflowEventPayload =
        */
       returns?: string[];
     }
-  // Token accounting for one turn, from the provider's own usage metadata. Cache
-  // counts are zero when a provider reports none; `costUsd` is absent (never
+  // Token accounting for one model call, from the provider's own usage metadata.
+  // Cache counts are zero when a provider reports none; `costUsd` is absent (never
   // zero) when the model is unpriced. Totals are the caller's to aggregate —
   // `createUsageTracker` does it per session. See `core/usage.ts`.
   | {
@@ -311,6 +315,12 @@ export type WorkflowEventPayload =
       cacheCreationTokens?: number;
       model?: string;
       costUsd?: number;
+      /**
+       * Set on a call that is not the state's own: one made around it, whose
+       * answer is no message of the session, such as Deep Agents' summary of
+       * the older conversation. See `core/usage-meter.ts`.
+       */
+      auxiliary?: true;
     }
   // The model-facing payload shape for this assembly: the built-in tools it withholds.
   | {

@@ -26,6 +26,7 @@ import { AIMessage, AIMessageChunk } from "@langchain/core/messages";
 import type { BaseMessage } from "@langchain/core/messages";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type { BaseChatModelCallOptions } from "@langchain/core/language_models/chat_models";
+import type { ModelProfile } from "@langchain/core/language_models/profile";
 import type { CallbackManagerForLLMRun } from "@langchain/core/callbacks/manager";
 import { ChatGenerationChunk, type ChatResult } from "@langchain/core/outputs";
 import type { MemorySaver } from "@langchain/langgraph-checkpoint";
@@ -225,6 +226,43 @@ export class ScriptedModel extends BaseChatModel<BaseChatModelCallOptions> {
     const text = "text" in turn ? (turn.text ?? "") : "";
     const message = new AIMessage({ content: text, tool_calls: toolCalls, ...usage });
     return { generations: [{ text, message }] };
+  }
+}
+
+/**
+ * A scripted model that also answers Deep Agents' summary call, which is made on
+ * the turn's own model: `SUMMARY <n>`, without spending a scripted turn. Its
+ * profile declares a small context window, so a few long messages pass the
+ * share of it at which Deep Agents summarises by default.
+ */
+export class SummarizingModel extends ScriptedModel {
+  /** The context window it declares, in tokens. */
+  static readonly MAX_INPUT_TOKENS = 12_000;
+
+  override get profile(): ModelProfile {
+    return { maxInputTokens: SummarizingModel.MAX_INPUT_TOKENS };
+  }
+
+  /** How many summaries were asked for. */
+  summaries = 0;
+  /** What each summary call reports it consumed; unset, a summary reports no usage. */
+  summaryUsage?: ScriptedUsage;
+
+  override async _generate(messages: BaseMessage[]): Promise<ChatResult> {
+    const asked = messages.length === 1 ? contentToString(messages[0]!.content) : "";
+    if (!asked.includes("conversation summarizer")) return super._generate(messages);
+    this.summaries += 1;
+    const text = `SUMMARY ${this.summaries}`;
+    const usage = this.summaryUsage
+      ? {
+          usage_metadata: {
+            input_tokens: this.summaryUsage.input,
+            output_tokens: this.summaryUsage.output,
+            total_tokens: this.summaryUsage.input + this.summaryUsage.output,
+          },
+        }
+      : {};
+    return { generations: [{ text, message: new AIMessage({ content: text, ...usage }) }] };
   }
 }
 

@@ -65,6 +65,8 @@ export interface SessionSummary {
   usage?: UsageSummary;
   /** The session that dispatched this one, when it is a child session (see `isChildSessionOf`). */
   parentSessionId?: string;
+  /** The highest sequence of the deliveries the session has taken while a turn ran, when it has taken any. */
+  deliveredThrough?: number;
 }
 
 /**
@@ -107,6 +109,7 @@ export async function summarizeCheckpointedSession(
     ...(variables && Object.keys(variables).length > 0 ? { variables } : {}),
     ...(usage && hasUsage(usage) ? { usage } : {}),
     ...(parent ? { parentSessionId: parent } : {}),
+    ...(typeof values.deliveredThrough === "number" ? { deliveredThrough: values.deliveredThrough } : {}),
   };
 }
 

@@ -88,7 +88,7 @@ Every type the barrel exports. A type reachable from a public signature is itsel
 public, because an exported function is usable only when you can name what it
 returns.
 
-`Agent` `AgentWorkspaceParams` `CreateAgentParams` `DecideOutcome` `DecisionResolution` `DelegatedPark` `DeliverOutcome` `Diagnostic` `GovernanceRule` `IntrospectableStateGraph` `MachineSpec` `MachineState` `MountPrefixes` `MountSpec` `Outcome` `PendingDecision` `PendingInput` `PricingTable` `ReplyOutcome` `ResolvedRuntimeContract` `ResolvedSession` `ResolvedTrigger` `ResolveSessionInput` `ResumePayload` `RuntimeContract` `SendInput` `SessionExit` `SessionOperations` `SessionStore` `SessionSummary` `SignatureContent` `SignatureEntry` `SignatureFormat` `SignatureRuleName` `SignatureRules` `SignatureType` `SignatureValueIssue` `SignatureValueOptions` `TriggerDelivery` `TriggerInput` `TriggerSignature` `TurnFile` `TurnInput` `UsageSummary` `ValidationResult` `WorkflowEventHandler` `WorkflowLifecycleEvent` `WorkflowSurface` `WorkspaceContext`
+`Agent` `AgentWorkspaceParams` `CreateAgentParams` `DecideOutcome` `DecisionResolution` `DelegatedPark` `DeliverOutcome` `DeliverySource` `Diagnostic` `GovernanceRule` `IntrospectableStateGraph` `MachineSpec` `MachineState` `MountPrefixes` `MountSpec` `Outcome` `PendingDecision` `PendingDelivery` `PendingInput` `PricingTable` `ReplyOutcome` `ResolvedRuntimeContract` `ResolvedSession` `ResolvedTrigger` `ResolveSessionInput` `ResumePayload` `RuntimeContract` `SendInput` `SessionExit` `SessionOperations` `SessionStore` `SessionSummary` `SignatureContent` `SignatureEntry` `SignatureFormat` `SignatureRuleName` `SignatureRules` `SignatureType` `SignatureValueIssue` `SignatureValueOptions` `TriggerDelivery` `TriggerInput` `TriggerSignature` `TurnFile` `TurnInput` `UsageSummary` `ValidationResult` `WorkflowEventHandler` `WorkflowLifecycleEvent` `WorkflowSurface` `WorkspaceContext`
 
 ## `@archmax-ai/harness/spec`
 
@@ -104,6 +104,7 @@ here for the weight of the import.
 - **Validation:** `validateSpec` `lintSpec` `schemaIssueDiagnostic` `SpecValidation` `Diagnostic` `DiagnosticSeverity`.
 - **Mount grants:** `normalizeMountGrants` `NormalizedMountGrant` `mountNameOf` `mountNameOfPattern`.
 - **Slugs, triggers and variables:** `SLUG_PATTERN` `isSlug` `MANUAL_TRIGGER` `DEFAULT_TRIGGER_ID` `parseSessionPath` `resolveSessionId` `sessionIdForTrigger` `triggerBindings` `stateTriggerIds` `declaredVariableNames` `SessionPath` `SessionPathParse` `TriggerBinding` `TriggerInput` `ResolvedTrigger` `VARIABLE_NAME_PATTERN` `TRIGGER_VARIABLE` `TITLE_VARIABLE` `TITLE_MAX_LENGTH` `hasVariableReference` `parseReferences` `referenceError` `resolvePath` `resolveText` `VariableReference` `VariableStore` `VariableEntry`.
+- **The wait duration:** `parseWaitDuration`, the grammar the wait tool reads a relative duration in ("30m", "2h", "1d"), for a host that takes a span in the same spelling.
 - **Trigger signatures:** `SIGNATURE_TYPES` `SIGNATURE_FORMATS` `SIGNATURE_CONTENTS` `normalizeSignature` `signatureForTrigger` `signatureJsonSchema` `signatureValueIssues` `SignatureEntry` `SignatureType` `SignatureRules` `SignatureRuleName` `SignatureFormat` `SignatureContent` `TriggerSignature` `SignatureValueIssue` `SignatureValueOptions`.
 - **Tool names and delegation bounds:** `ARCHMAX_TOOL_PREFIX` `ADVANCE_TOOL` `RESET_TOOL` `WAIT_TOOL` `RAISE_TOOL` `EVAL_TOOL` `RUN_TOOL` `GET_VARIABLES_TOOL` `SET_VARIABLES_TOOL` `NOTE_TOOL` `WORKFLOW_TOOL_PREFIX` `workflowToolName` `workflowSlugFromToolName` `isWorkflowToolName` `isReservedToolName` `HARNESS_CONTROL_TOOLS` `STATE_TYPE_TOOLS` `DEFAULT_TOOLS` `TASK_TOOL` `ReservedToolNameError` `COPY_FILE_TOOL` `MOVE_FILE_TOOL` `REMOVE_FILE_TOOL` `RUNTIME_FILE_TOOLS` `DEFAULT_SUB_WORKFLOW_DEPTH` `DEFAULT_SUB_WORKFLOW_CONCURRENCY`.
 - **Tool paths:** `BUILT_IN_TOOL_PATHS` `PATH_ACCESSES` `ToolPaths` `PathAccess`.
@@ -1103,6 +1104,56 @@ const agent = await createAgent({ clock: "2026-03-20" });   // or "2026-03-20T14
   matters most across a park: a session that resumes days later still thinks it
   is the pinned day.
 
+### `deliveries`: events for a session that is working
+
+`deliver` resumes a parked session. For a session whose turn is under way, a host
+passes a source the running turn takes from:
+
+```ts
+const agent = await createAgent({
+  deliveries: { take: (sessionId) => queue.pending(sessionId) },   // sync or async
+});
+```
+
+`take` answers with the session's pending deliveries: each a delivery as `deliver`
+takes it (`trigger`, `variables?`, `message?`) plus `sequence`, a positive whole
+number of the host's own that rises within the session.
+
+- **When it is called:** before each model call of an agent state, and once more
+  when a turn is about to complete. A delivery taken there continues the turn.
+  Never in a grader or code state, on a reply-only turn, or for a child session.
+- **What is applied:** what a delivery into a park commits. The variables are
+  locked, the id is the trigger in force, and an `[event]` note and the person's
+  message enter the transcript before the next model call.
+- **Exactly once:** the session keeps the highest sequence applied in its
+  checkpoint and skips anything at or below it. It is `deliveredThrough` on
+  `Outcome` and `SessionSummary`, and each applied delivery is a `delivered`
+  event carrying `sequence` and `during: "turn"`.
+- **Failures stay the host's:** a `take` that throws is a `warning` event and
+  read as empty. A delivery with no trigger id or an unaddressable variable name
+  is a `warning` and counted as taken.
+
+The runtime keeps no queue: what is pending, and removing it once it was applied,
+is the host's. See
+[an event that arrives while the session is working](/guides/sessions/#an-event-that-arrives-while-the-session-is-working).
+
+### `messageCheckpoints`: what a checkpoint carries
+
+Since Deep Agents 1.17 a session's messages are checkpointed as deltas: a
+checkpoint holds the messages written since the one before it, with the whole
+list only at a snapshot every fifty updates. Reading a session through the agent
+(`agent.sessions`, `sessions.messageCount`, an `Outcome`) is unaffected. A host
+that reads a raw checkpoint itself, or whose checkpoint store keeps only the
+newest checkpoint of a session, needs every checkpoint to carry the list:
+
+```ts
+const agent = await createAgent({ checkpointer, messageCheckpoints: "whole" });
+```
+
+`"delta"` is the default and is Deep Agents' own behaviour. Choose per store and
+keep to it: a session written as deltas is missing the messages after its last
+snapshot when it is continued under `"whole"`.
+
 ### `pricing`: cost
 
 ```ts
@@ -1652,6 +1703,8 @@ list.
 which is where consumers read that partition. An agent park adds `waitReason`,
 the reason the agent gave. A `failed` session (`status: "failed"`, finished)
 adds `exit`: `{ success: false, code, reason }`, what was raised or what threw.
+`deliveredThrough` appears once it is above zero: the highest sequence of the
+[deliveries a running turn took](#deliveries-events-for-a-session-that-is-working).
 
 The status a session settles to tells a host who ended it:
 
@@ -1761,6 +1814,10 @@ One handler observing concurrent sessions can demultiplex them by `sessionId`.
 | Variables | `variables-set`, `title-set` |
 | Assembly and warnings | `interpreter-enabled`, `skills-loaded`, `graph-topology`, `prompt-shaping`, `warning` |
 
+`delivered { state, trigger, to, sessionId, during, sequence? }` reports every
+delivery applied: `during` is `park` for one that resumed a park and `turn` for
+one a running turn took, which also carries the host's `sequence`.
+
 An automated state's run is bracketed: a code state's by
 `code-start { state, script }` and `code-result { state, status, durationMs, reason? }`,
 with one `code-output { state, line }` per console line of its script, and a
@@ -1780,7 +1837,7 @@ subscriber and the CLI pass over them silently:
 | `tool-result` | Same `callId`, `status` (`ok`/`error`), `durationMs`, `output` preview (capped at 4 KB, `truncated` flag). A tool that throws settles `error` with the error's message as its preview; the model reads that same message as the call's answer (an error-status tool message) and the turn continues, so read tool failures here, not from a thrown turn. A park or a cancelled run still settles `error` and then propagates. Blocked calls emit `tool-blocked` instead (nothing ran), carrying the governance `reason`. A refused `archmax_advance` settles `error` even though the reply the model reads is not an error message: the status reports whether the session moved. |
 | `agent-text` | Complete text of each AI message a turn produced, a code state's messages included (reported when its run settles, under the code state), with that message's `messageId`, always present for a completed message and absent only on a `partial: true` event from a failed turn |
 | `agent-text-delta` | Text chunks as the model produces them, attributed to the active state; render live typing without consuming `graph.streamEvents`. Emitted via the graph's native streaming for every session, whether you drive the graph with `invoke` or `stream`; when the model endpoint does not stream (`ARCHMAX_STREAMING=0`), the whole message arrives as one delta. A grader's tokens never stream as the session's text. A sub-workflow child's chunks are the child's own: they carry the child's `sessionId` and the dispatch's `subWorkflowDispatchId`, and never reach the caller as its text, so concurrent children cannot interleave into the caller's reply. |
-| `model-usage` | Per-turn tokens from the provider's own usage metadata, a grader's model calls included, under its grader state: `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheCreationTokens`, `model`, and `costUsd` when pricing is configured (the whole event is omitted when the endpoint reports no usage) |
+| `model-usage` | One model call's tokens, from the provider's own usage metadata, a grader's model calls included, under its grader state: `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheCreationTokens`, `model`, and `costUsd` when pricing is configured (the whole event is omitted when the endpoint reports no usage). `auxiliary: true` marks a call that is not the state's own, such as Deep Agents' summary of the older conversation: see [which calls are reported](/guides/token-efficiency/#which-calls-are-reported) |
 | `prompt-shaping` | Assembly-time summary of the model-facing payload: the built-in tools it `withheld` |
 
 A session's total is the caller's to aggregate. `invoke` returning is the end of

@@ -868,9 +868,11 @@ entries and the tools blocks"), and no `*` entry reaches the advance.
 
 `settings` SHALL accept `model` (a non-empty model id every state of this workflow runs on),
 `timeoutMs` (default 15000 ms for sandbox execution),
-`memoryLimitBytes`, `maxPtcCalls` (integer at least 0, or `null`) and `maxResultChars`; omitted
-fields take the runtime default. `settings` SHALL NOT accept `prompt_cache`: prompt caching is
-configured on the endpoint, not in the spec. `tests` SHALL
+`memoryLimitBytes`, `maxPtcCalls` (integer at least 0, or `null`) and `maxResultChars`, and no other
+key; omitted fields take the runtime default. `settings` SHALL NOT accept `prompt_cache`: prompt caching
+is configured on the endpoint, not in the spec. Summarisation is Deep Agents' own at its defaults:
+`settings` SHALL accept no key that configures it, and a `context` key SHALL fail loading as an
+unrecognized key. `tests` SHALL
 accept `maxConcurrency` (positive integer; a value above 1 is a document-level error because
 cases run sequentially), `caseTimeoutMs`, and, under the key `judge: { model?, modelOptions? }`,
 the model a case's `grade` assertion scores with, which `settings.model` SHALL NOT change and
@@ -895,6 +897,11 @@ no `extensions` block.
 - **THEN** `archmax validate` reports an unsupported contract naming `archmax-harness@3` as the
   supported set, and assembly fails closed; a spec with no `runtime` block resolves to
   `archmax-harness@3`
+
+#### Scenario: No context bound is declared in settings
+
+- **WHEN** a spec declares `settings: { context: { limit: 60000, keep: 15000 } }`
+- **THEN** loading fails naming the unrecognized key `context` under `settings`
 
 #### Scenario: No governance key hides in settings
 

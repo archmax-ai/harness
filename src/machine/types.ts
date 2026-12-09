@@ -156,7 +156,7 @@ export type WorkflowSkillsConfig = z.infer<typeof workflowSkillsConfigSchema>;
 export type WorkflowMountsConfig = z.infer<typeof workflowMountsConfigSchema>;
 
 /**
- * Sandbox and prompt-cache knobs declared at the spec root, plus `model`: the
+ * Sandbox knobs declared at the spec root, plus `model`: the
  * model id every state of this workflow runs on unless the state names its own.
  * An id only — the endpoint, credentials and sampling stay the assembly's
  * configuration — and it overrides `ARCHMAX_MODEL`, not a host's explicit `model`.

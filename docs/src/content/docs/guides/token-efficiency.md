@@ -175,6 +175,20 @@ model call of that turn.
   happens after the model writes, so the transcript keeps the reference and the
   tool gets the value.
 
+### A long session
+
+A session's conversation is sent again on every model call until Deep Agents summarises its older
+part: at 85% of the model's input limit where LangChain knows the model, and at 170,000 estimated
+tokens where it does not, which is the case for a gateway's own model names.
+
+- **The summariser is Deep Agents' own.** The summary opens the conversation the model is shown,
+  and the messages it covers are appended to `conversation_history/` in the session, where the
+  agent can read them. The stored conversation stays whole: `sessions.messageCount` and
+  `archmax_get_history` return every message.
+- **The summary's model call is reported.** Deep Agents makes it on the workflow's model, around the
+  state's own call. It arrives as a `model-usage` event of its own, flagged `auxiliary: true`, and
+  counts in the session's `usage`. See [which calls are reported](#which-calls-are-reported).
+
 ### Measuring what you spend
 
 Read the `model-usage` events on a real run. They carry the provider's own exact
@@ -226,11 +240,34 @@ per model call, carrying:
 - `inputTokens`, `outputTokens`
 - `cacheReadTokens`, `cacheCreationTokens`
 - `costUsd`, when pricing is configured
+- `auxiliary: true`, on a call that is not the state's own
 
 `inputTokens` is the **total** input count, and `cacheReadTokens` and
 `cacheCreationTokens` break it down. Subtract both from `inputTokens` and you
 have the part billed at the full input rate, which is the figure the table at the
 end of this page carries.
+
+### Which calls are reported
+
+Every model call LangChain makes during a session's turn, whoever makes it.
+
+- **A state's own call**, an agent's or a grader's, is read from the message it returns.
+- **A call made around it** is read where LangChain reports the call to the turn's callbacks. Its
+  answer is no message of the session, so nothing else could read it. Deep Agents' summary of the
+  older conversation is the one every session can make. A middleware or a tool of yours that calls
+  a chat model through LangChain is reported the same way. Such an event carries `auxiliary: true`
+  and the state it was made in, is priced by the same table, and falls back to the workflow's model
+  when its answer names none.
+
+An auxiliary call is reported by the model step that follows it, ahead of that step's own call, and
+that step adds it to the session's `usage`. One that no model step follows, because the call it was
+made for failed, is reported when the turn ends, and the session's stored total leaves it out.
+
+A host that counts answers, to notice a model that reports no usage, skips the events flagged
+`auxiliary`: they answer nothing a person reads.
+
+A plain agent reports no usage events at all. A call made outside LangChain, such as a tool that
+calls a provider's HTTP API directly, is not seen.
 
 There is deliberately no "run finished" event to wait for. Your `invoke`
 returning *is* the end of the session, and that is where you read the totals. The
