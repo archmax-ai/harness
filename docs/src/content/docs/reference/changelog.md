@@ -9,10 +9,10 @@ Newest first. Each section says what changed and links to the guide that describ
 as it is today; the guides themselves describe only the present. Every release also has
 [GitHub release notes](https://github.com/archmax-ai/harness/releases) listing its pull requests.
 
-## 3.0.0
+## 2.5.0
 
 The model calls the Responses API, LangChain keeps its reasoning, and the endpoint does the
-caching. Upgrading from 2.x is [three steps](#migrating-from-2x).
+caching. Upgrading from 2.4 is [three steps](#migrating-from-24).
 
 ### Breaking changes
 
@@ -33,7 +33,7 @@ caching. Upgrading from 2.x is [three steps](#migrating-from-2x).
   LiteLLM, its `enable_anthropic_prompt_caching` caches Claude. See
   [prompt caching](/guides/token-efficiency/#prompt-caching).
 
-### Migrating from 2.x
+### Migrating from 2.4
 
 1. **Delete the caching settings.** Remove `settings.prompt_cache` from every `workflow.yaml`, the
    `promptCache` option from `createAgent`, and `ARCHMAX_PROMPT_CACHE*` from your environment.

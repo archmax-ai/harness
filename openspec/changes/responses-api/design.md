@@ -125,12 +125,12 @@ Recording the request rather than trusting "no error" is the point: a lost reaso
 - **[Session size]** Each assistant turn's checkpoint carries its output items, encrypted reasoning included (kilobytes
   per turn). → Accepted; that is the state that makes reasoning survive.
 - **[Breaking]** Stored workflows with `settings.prompt_cache` stop loading, hosts passing `promptCache` stop
-  compiling, and deployments on a Responses-less endpoint must set `ARCHMAX_API_MODE=chat`. → Major release; the
+  compiling, and deployments on a Responses-less endpoint must set `ARCHMAX_API_MODE=chat`. → A minor release (2.5.0); the
   changelog lists each step.
 
 ## Migration Plan
 
-Major release. For consumers:
+Minor release (2.5.0). For consumers:
 - Delete `settings.prompt_cache` and `promptCache`.
 - Behind LiteLLM, set `enable_anthropic_prompt_caching: true` for Claude.
 - On an endpoint without `/v1/responses`, set `ARCHMAX_API_MODE=chat`.
