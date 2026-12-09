@@ -18,7 +18,9 @@ The middleware SHALL write the system message as content blocks through the requ
 prefix, then the volatile block. The static block and the disclosed tool order SHALL be byte-identical across a
 session's model calls, so a provider or gateway that caches a stable prefix serves them from its cache. The runtime
 SHALL write no cache marker (`cache_control` or any other) on the system message or on any message, and SHALL send each
-message's content as the session keeps it. Assembly SHALL emit one `prompt-shaping` event naming the withheld built-in
+message's content as the session keeps it, with one exception: a tool result whose content is text blocks only SHALL be
+sent as its text (the blocks' texts joined by newlines), on the request only, so no API converter sends it as a
+serialized block list. Assembly SHALL emit one `prompt-shaping` event naming the withheld built-in
 tools, and no cache strategy.
 
 #### Scenario: The static block is stable across calls
@@ -30,7 +32,8 @@ tools, and no cache strategy.
 
 - **WHEN** the model is `ChatOpenAI` serving a Claude model id through an OpenAI-compatible endpoint
 - **THEN** no system block and no message of the request carries `cache_control`
-- **AND** each tool result is sent as the tool wrote it
+- **AND** a tool result of text blocks only (`read_file`'s) is sent as its text, and the session keeps it as the tool
+  wrote it
 
 #### Scenario: The prompt-shaping event names no strategy
 

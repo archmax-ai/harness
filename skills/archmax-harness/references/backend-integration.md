@@ -82,7 +82,6 @@ Deep Agents' own options keep their names: `model`, `tools`, `systemPrompt`,
 | `images` | Shows a vision model the images it reads with `read_file`. Off by default. |
 | `policyRules`, `sandboxRuntime` | Extra governance rules, and a custom sandbox runtime. |
 | `onEvent` | Receives the event stream, in place of the console subscriber. |
-| `promptCache` | `{ enabled, ttl: "5m" \| "1h" }`, on by default. Caches the tools and the static prompt, and on Claude over an OpenAI-compatible endpoint the session's messages too. |
 | `pricing` | USD per million tokens by model id (`{ input, output, cacheRead, cacheWrite }`; `default` matches any id). Without it, usage reports tokens and no cost. |
 | `clock` | Pins "now" for cases. Not for production. |
 
@@ -96,6 +95,13 @@ By default the model comes from the environment, for any OpenAI-compatible endpo
 `ARCHMAX_API_BASE_URL`, `ARCHMAX_API_KEY` and `ARCHMAX_MODEL`, optionally
 `ARCHMAX_TEMPERATURE`, `ARCHMAX_MAX_TOKENS` and `ARCHMAX_STREAMING`. They are read from
 the workspace's `.env`, and the process environment wins.
+
+The model calls the Responses API, and LangChain sends each call's reasoning back on the
+next. `ARCHMAX_REASONING_EFFORT` sets the effort (`low`, `medium`, `high`).
+`ARCHMAX_API_MODE=chat` switches to chat completions for an endpoint without
+`/v1/responses`; the reasoning is then not kept, and assembly warns when an effort is set.
+The harness places no cache markers: caching is the endpoint's job (behind LiteLLM, its
+`enable_anthropic_prompt_caching` for Claude).
 
 Pass `model` to use your own instance; it then outranks every model id a spec declares.
 Pass `modelFactory` instead to honour those ids, and to put grader states on their own
@@ -292,7 +298,7 @@ Cases run one at a time, and `tests.caseTimeoutMs` bounds each.
 
 A child session is composed from its caller's inputs: the model and `modelFactory`, the
 backend and mounts, the session store and checkpointer, the host tools, the policy
-rules, the prompt cache and the pricing. Composition is lazy, per slug, so a child
+rules and the pricing. Composition is lazy, per slug, so a child
 whose spec is broken fails its dispatch, not the assembly. The child is its own session
 (`<parent>~<n>`) in the same store, listed by `sessions.list()` with `parentSessionId`.
 

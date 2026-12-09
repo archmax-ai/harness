@@ -80,7 +80,7 @@ five are what a first run needs:
 Under the hood this builds a `ChatOpenAI` instance pointed at
 `ARCHMAX_API_BASE_URL`, and Deep Agents uses it as its model.
 
-Prompt caching, streaming and token pricing have their own variables. The
+The API mode, reasoning effort, streaming and token pricing have their own variables. The
 [configuration reference](/reference/configuration/) lists the
 full set.
 

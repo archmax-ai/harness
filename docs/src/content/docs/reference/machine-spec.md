@@ -16,7 +16,7 @@ how a session moves through the machine, see
 | [`instructions`](#instructions-the-workflows-standing-instructions) | direction that holds for the whole session |
 | [`disabled`](#disabled-take-a-workflow-out-of-service) | `true` to start no new turns |
 | [`runtime`](#runtime) | the runtime contract the workflow is written against |
-| [`settings`](#settings-payload-and-caching-knobs) | the model, prompt caching and the sandbox limits |
+| [`settings`](#settings-model-and-sandbox-limits) | the model and the sandbox limits |
 | [`tests`](#tests) | configuration for the workflow's cases |
 | [`tools`](#toolsallow_always) | the workflow-wide tool grant (`allow_always`) and denial (`forbid_always`) |
 | [`skills`](#skillsallow_always--skillsforbid_always-root) | the skills every state enables, and the ones no state may |
@@ -888,10 +888,6 @@ so naming one costs no extra setup.
   emits one warning naming the ids it made inert. Pass
   [`modelFactory`](/reference/configuration/) instead, which is called
   for the `agent` and `grader` roles with the declared id as `requested`.
-- Prompt caching follows the model in force. LangChain's provider-**native**
-  caching is graph-level, so it stays wired from the workflow's model. A state
-  whose model wants a different native mechanism is named in an assembly
-  warning.
 
 ### `on_error`
 
@@ -1495,20 +1491,16 @@ builds exactly the judge named here. A
 that brings its own model ignores them with the rest of the environment. The
 judge scores `grade` assertions; it is not a grader state.
 
-### `settings`: payload and caching knobs
+### `settings`: model and sandbox limits
 
 ```yaml
 settings:
   model: gpt-5-mini         # the model every state runs on, unless it names its own
-  prompt_cache:
-    enabled: true           # default true
-    ttl: 5m                 # 5m (default) | 1h
 ```
 
 | Key | Meaning |
 | --- | --- |
 | `model` | the model id every state runs on unless it names its own [`model`](#model); overrides `ARCHMAX_MODEL` for this workflow |
-| `prompt_cache` | `enabled` (default `true`) and `ttl` (`5m`, the default, or `1h`) |
 | `timeoutMs`, `memoryLimitBytes`, `maxPtcCalls`, `maxResultChars` | the sandbox limits, which bound a code state's script too |
 
 `settings.model` is a model id, and that alone. The case judge keeps its own

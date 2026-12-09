@@ -35,6 +35,8 @@ is built under the hood):
 | `ARCHMAX_TEMPERATURE` | no | Sampling temperature |
 | `ARCHMAX_MAX_TOKENS` | no | Max output tokens |
 | `ARCHMAX_STREAMING` | no | Model response streaming (default `1`). Controls the granularity of `agent-text-delta` events: chunk-by-chunk when on, one whole-message delta per response when off. The events themselves always flow. Set `0` for OpenAI-compatible endpoints that misbehave under SSE. `invoke` results are identical either way. |
+| `ARCHMAX_API_MODE` | no | Which API the model calls: `responses` (default) or `chat`. On the Responses API LangChain sends each model call's reasoning back on the next one; on `chat` (chat completions) the reasoning is not kept. Any other value fails at load. |
+| `ARCHMAX_REASONING_EFFORT` | no | How hard a reasoning model thinks (`low`, `medium`, `high`), sent as the API's reasoning effort. Set with `ARCHMAX_API_MODE=chat`, assembly warns once that the reasoning is not kept between calls. |
 
 
 ### Which model a turn runs on
@@ -73,21 +75,44 @@ else `settings.model`. The `judge` role (the case judge) is called without one,
 and `tests.judge.model` arrives in the `env` the factory is handed. The roles are
 `ModelRole = "agent" | "judge" | "grader"`; there is no `rubric` role.
 
-## Prompt caching
+## Behind LiteLLM
 
-The stable prompt prefix (tool schemas + static system prompt) is cached by the
-provider, and on Claude the session's messages too. Each model call then reads
-from the cache what the calls before it sent, priced at the cache-read rate
-below, and writes what is new at the cache-write rate. See
-[Token efficiency and cost](/guides/token-efficiency/).
+[LiteLLM](https://docs.litellm.ai/)'s proxy serves the Responses API for every
+provider it knows, so the default `ARCHMAX_API_MODE` works for Claude, Gemini
+and DeepSeek too. LiteLLM returns a model's reasoning (Claude's thinking blocks
+included) as a reasoning item, and LangChain sends that item back unchanged on
+the next call. Nothing in the harness handles reasoning.
 
-| Variable | Description |
-| --- | --- |
-| `ARCHMAX_PROMPT_CACHE` | Master switch (default on). `0` removes every cache marker the harness places; Deep Agents still caches a `ChatAnthropic` or `ChatBedrockConverse` model. |
-| `ARCHMAX_PROMPT_CACHE_TTL` | Cache lifetime: `5m` (default) or `1h`. A 1-hour lifetime costs more per cache write and pays off for sessions that pause. |
+Prompt caching is the endpoint's job; the harness places no cache markers.
+OpenAI and DeepSeek cache on their own. For Claude, turn on LiteLLM's
+`enable_anthropic_prompt_caching`:
 
-Precedence runs the same way: the `promptCache` option to `createAgent`, then
-the workflow's `settings.prompt_cache`, then these variables, then the defaults.
+```yaml
+litellm_settings:
+  enable_anthropic_prompt_caching: true
+```
+
+It marks the system prompt and the latest message on Claude served by
+`anthropic/`, `bedrock/`, `vertex_ai/` or `azure_ai/`, on the Responses API and
+chat completions alike. Claude through another provider, such as `openrouter/`,
+is not covered: set the same two points on that model instead.
+
+```yaml
+model_list:
+  - model_name: openrouter/anthropic/claude-haiku-5.5
+    litellm_params:
+      model: openrouter/anthropic/claude-haiku-5.5
+      cache_control_injection_points:
+        - location: message
+          role: system
+        - location: message
+          index: -1
+```
+
+The system prompt's
+last part is the "Current state" block, so the calls within a state read the
+cache and the first call after a state change writes it again.
+See [Token efficiency and cost](/guides/token-efficiency/).
 
 ## Token pricing
 

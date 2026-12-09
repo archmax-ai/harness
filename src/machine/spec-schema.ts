@@ -772,11 +772,6 @@ export const workflowMountsConfigSchema = z
   })
   .strict();
 
-/** @see MachinePromptCacheSettings */
-export const machinePromptCacheSettingsSchema = z
-  .object({ enabled: z.boolean().optional(), ttl: z.string().optional() })
-  .strict();
-
 /** @see MachineSettings — delegation bounds are the dispatcher's configuration, not settings here. */
 export const machineSettingsSchema = z
   .object({
@@ -785,7 +780,6 @@ export const machineSettingsSchema = z
     memoryLimitBytes: z.number().int().positive().optional(),
     maxPtcCalls: z.number().int().min(0).nullable().optional(),
     maxResultChars: z.number().int().positive().optional(),
-    prompt_cache: machinePromptCacheSettingsSchema.optional(),
   })
   .strict();
 

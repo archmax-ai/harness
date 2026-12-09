@@ -136,7 +136,7 @@ automatically. The pricing half of this requirement moves, unchanged, to "Pricin
 **Migration**: Remove `promptCache` from `createAgent` calls and `ARCHMAX_PROMPT_CACHE` / `ARCHMAX_PROMPT_CACHE_TTL`
 from the environment. Behind LiteLLM, set `litellm_settings.enable_anthropic_prompt_caching: true` (and
 `anthropic_prompt_caching_ttl: "1h"` for the long lifetime), or `cache_control_injection_points` on a Claude deployment
-the flag does not cover (`vertex_ai/`).
+the flag does not cover (it covers `anthropic/`, `bedrock/`, `vertex_ai/` and `azure_ai/`; not `openrouter/`).
 
 ## ADDED Requirements
 

@@ -256,14 +256,6 @@ export class WorkflowMachine {
       memoryLimitBytes: s.memoryLimitBytes,
       maxPtcCalls: s.maxPtcCalls,
       maxResultChars: s.maxResultChars,
-      ...(s.prompt_cache
-        ? {
-            promptCache: {
-              ...(s.prompt_cache.enabled !== undefined ? { enabled: s.prompt_cache.enabled } : {}),
-              ...(s.prompt_cache.ttl !== undefined ? { ttl: s.prompt_cache.ttl } : {}),
-            },
-          }
-        : {}),
     };
   }
 

@@ -19,7 +19,7 @@ import type { WorkflowMachine } from "../machine/machine.js";
 import { readClockPin } from "../core/clock.js";
 import type { WorkflowEventEmitter } from "../core/events.js";
 import { Telemetry, thrownOutcomeOf, toolOutcomeOf } from "../core/telemetry.js";
-import type { PricingTable } from "../core/usage.js";
+import { modelIdOf, type PricingTable } from "../core/usage.js";
 import {
   ADVANCE_TOOL,
   entryStateOf,
@@ -56,14 +56,6 @@ import {
   type WorkflowToolCallHandler,
   type WorkflowToolCallRequest,
 } from "../core/deepagents.js";
-import {
-  compatCacheMarker,
-  DEFAULT_CACHE_TTL,
-  modelIdOf,
-  type CacheControlMarker,
-  type CacheTtl,
-  type PromptCacheStrategy,
-} from "./prompt-cache.js";
 import { replyOnlyDirective } from "./parks.js";
 import { renderStateGraph } from "./render-prompt.js";
 import { blockedMessage, createToolService } from "./tool-service.js";
@@ -86,8 +78,6 @@ export { buildRunnableConfig } from "./runtime-config.js";
 export interface StateModels {
   /** The model this state's calls run on, or `undefined` for the composition's own. */
   modelFor(state: string): BaseChatModel | undefined;
-  /** The cache strategy of the model in force for this state. */
-  cacheStrategyFor(state: string): PromptCacheStrategy;
   /**
    * The **id** of the model in force for this state — read from the model the
    * assembly will actually run, not from what the spec declares, so it is
@@ -103,8 +93,6 @@ export interface StateModels {
 }
 
 export interface PromptShaping {
-  cacheStrategy?: PromptCacheStrategy;
-  cacheTtl?: CacheTtl;
   /** The host's pinned "now" (`createAgent({ clock })`); a turn's own pin outranks it. */
   clock?: Date;
 }
@@ -303,27 +291,22 @@ function staticPromptOf(request: {
 }
 
 /**
- * Rewrite the system message as `[static, volatile]` blocks, marking the static
- * block cacheable when a marker is supplied. Only `systemMessage` is written:
- * changing it and `systemPrompt` in one request is rejected by the agent node.
+ * Rewrite the system message as `[static, volatile]` blocks: the static block is
+ * byte-identical across a session's calls, so a provider or gateway that caches a
+ * stable prefix serves it. Only `systemMessage` is written: changing it and
+ * `systemPrompt` in one request is rejected by the agent node.
  */
 function applySystemMessage(
   request: { systemMessage?: unknown; systemPrompt?: unknown },
   staticText: string,
   volatileText: string,
-  marker?: CacheControlMarker,
 ): void {
-  if (!volatileText && !marker && staticText === staticPromptOf(request as never)) return;
-  const blocks: Record<string, unknown>[] = [];
-  if (staticText) {
-    blocks.push({ type: "text", text: staticText, ...(marker ? { cache_control: marker } : {}) });
-  }
+  if (!volatileText && staticText === staticPromptOf(request as never)) return;
+  const blocks: { type: "text"; text: string }[] = [];
+  if (staticText) blocks.push({ type: "text", text: staticText });
   if (volatileText) blocks.push({ type: "text", text: volatileText });
   if (blocks.length === 0) return;
-  // `cache_control` is a provider extension the core `ContentBlock` union does not model.
-  request.systemMessage = new SystemMessage({
-    content: blocks as unknown as SystemMessage["content"],
-  });
+  request.systemMessage = new SystemMessage({ content: blocks });
 }
 
 /** Where a model call that ran out of its state's time budget says so. */
@@ -349,8 +332,6 @@ export function createGovernance(ctx: GovernanceContext): Governance {
   const skillSlugs = [...skills.keys()];
   const enabledSkillsIn = (state: string) => machine.enabledSkills(state, skillSlugs);
   const enabledMountsIn = (state: string) => machine.enabledMounts(state, mountPrefixes.governed);
-  const cacheStrategy: PromptCacheStrategy = ctx.shaping.cacheStrategy ?? "off";
-  const cacheTtl: CacheTtl = ctx.shaping.cacheTtl ?? DEFAULT_CACHE_TTL;
 
   // Keyed by session id; a sub-run is its own session.
   const modelContexts = new Map<string, ModelContext>();
@@ -541,17 +522,7 @@ export function createGovernance(ctx: GovernanceContext): Governance {
     const stateModel = ctx.stateModels?.modelFor(workflowState);
     if (stateModel) request.model = stateModel;
 
-    // The breakpoint belongs to the model that is about to be called, not to the
-    // assembly: a state on Claude behind an OpenAI-compatible endpoint needs it
-    // whatever the workflow's own model is.
-    const strategy = ctx.stateModels?.cacheStrategyFor(workflowState) ?? cacheStrategy;
-
-    applySystemMessage(
-      request,
-      staticPromptOf(request),
-      volatileSection(request, workflowState, replyOnly),
-      compatCacheMarker(strategy, cacheTtl),
-    );
+    applySystemMessage(request, staticPromptOf(request), volatileSection(request, workflowState, replyOnly));
 
     // The call's span, active around the handler so the provider's request nests
     // under it; priced by the id `afterModel` prices its `model-usage` event by.

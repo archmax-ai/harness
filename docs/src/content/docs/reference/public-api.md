@@ -100,7 +100,7 @@ the notes below.
 Several of these names are also on the root. They are the same bindings, exported
 here for the weight of the import.
 
-- **The schema:** `machineSpecSchema` `machineStateSchema` `triggerDeclarationSchema` `stateTriggersSchema` `machineTransitionSchema` `transitionTypeSchema` `stateTypeSchema` `stateBudgetSchema` `allowEntrySchema` `forbidEntrySchema` `FORBID_ANY_TOOL` `toolsBlockSchema` `skillsBlockSchema` `mountAccessSchema` `mountGrantEntrySchema` `mountsBlockSchema` `workflowMountsConfigSchema` `codeScriptPathSchema` `workflowToolsConfigSchema` `workflowSkillsConfigSchema` `machineSettingsSchema` `machinePromptCacheSettingsSchema` `workflowTestsConfigSchema` `runtimeMetadataSchema` `specMetadataSchema` `signatureEntrySchema` `parseMachineSpec` `refineSpec` `specDisabled`. Types: `MachineSpec` `MachineState` `MachineTransition` `TransitionType` `StateBudget` `AllowEntry` `ForbidEntry` `ToolsBlock` `SkillsBlock` `MountAccess` `MountGrantEntry` `MountsBlock` `WorkflowMountsConfig` `StateType` `WorkflowToolsConfig` `WorkflowSkillsConfig` `MachineSettings` `MachinePromptCacheSettings` `WorkflowTestsConfig` `RuntimeMetadata` `TriggerDeclaration` `SignatureEntryDeclaration` `SpecMetadata` `SpecSchemaIssue`.
+- **The schema:** `machineSpecSchema` `machineStateSchema` `triggerDeclarationSchema` `stateTriggersSchema` `machineTransitionSchema` `transitionTypeSchema` `stateTypeSchema` `stateBudgetSchema` `allowEntrySchema` `forbidEntrySchema` `FORBID_ANY_TOOL` `toolsBlockSchema` `skillsBlockSchema` `mountAccessSchema` `mountGrantEntrySchema` `mountsBlockSchema` `workflowMountsConfigSchema` `codeScriptPathSchema` `workflowToolsConfigSchema` `workflowSkillsConfigSchema` `machineSettingsSchema` `workflowTestsConfigSchema` `runtimeMetadataSchema` `specMetadataSchema` `signatureEntrySchema` `parseMachineSpec` `refineSpec` `specDisabled`. Types: `MachineSpec` `MachineState` `MachineTransition` `TransitionType` `StateBudget` `AllowEntry` `ForbidEntry` `ToolsBlock` `SkillsBlock` `MountAccess` `MountGrantEntry` `MountsBlock` `WorkflowMountsConfig` `StateType` `WorkflowToolsConfig` `WorkflowSkillsConfig` `MachineSettings` `WorkflowTestsConfig` `RuntimeMetadata` `TriggerDeclaration` `SignatureEntryDeclaration` `SpecMetadata` `SpecSchemaIssue`.
 - **Validation:** `validateSpec` `lintSpec` `schemaIssueDiagnostic` `SpecValidation` `Diagnostic` `DiagnosticSeverity`.
 - **Mount grants:** `normalizeMountGrants` `NormalizedMountGrant` `mountNameOf` `mountNameOfPattern`.
 - **Slugs, triggers and variables:** `SLUG_PATTERN` `isSlug` `MANUAL_TRIGGER` `DEFAULT_TRIGGER_ID` `parseSessionPath` `resolveSessionId` `sessionIdForTrigger` `triggerBindings` `stateTriggerIds` `declaredVariableNames` `SessionPath` `SessionPathParse` `TriggerBinding` `TriggerInput` `ResolvedTrigger` `VARIABLE_NAME_PATTERN` `TRIGGER_VARIABLE` `TITLE_VARIABLE` `TITLE_MAX_LENGTH` `hasVariableReference` `parseReferences` `referenceError` `resolvePath` `resolveText` `VariableReference` `VariableStore` `VariableEntry`.
@@ -1103,12 +1103,11 @@ const agent = await createAgent({ clock: "2026-03-20" });   // or "2026-03-20T14
   matters most across a park: a session that resumes days later still thinks it
   is the pinned day.
 
-### `promptCache`, `pricing`: caching and cost
+### `pricing`: cost
 
 ```ts
 const agent = await createAgent({
   workflow: "order-lookup",
-  promptCache: { enabled: true, ttl: "5m" },   // provider prompt caching
   pricing: { default: { input: 3, output: 15, cacheRead: 0.3 } }, // USD per 1M
 });
 ```
@@ -1118,17 +1117,14 @@ leaves that rendering alone. The static prefix holds nothing of the graph's
 position: the active state's instructions, edges and markers arrive per turn.
 `task` is withheld in every state.
 
-- **`promptCache`** marks the stable prefix so the provider serves it from cache,
-  and on Claude over an OpenAI-compatible endpoint the session's messages too.
-  On by default. `{ enabled: false }`, `settings.prompt_cache`, or
-  `ARCHMAX_PROMPT_CACHE=0` turn it off, except on `ChatAnthropic` and
-  `ChatBedrockConverse`, which Deep Agents caches on its own. See
-  [prompt caching](/guides/token-efficiency/#prompt-caching).
+There is no caching option: the harness places no cache markers, and caching is
+the endpoint's job (see [prompt caching](/guides/token-efficiency/#prompt-caching)).
+
 - **`pricing`** supplies USD-per-1M-token rates so `costUsd` appears on usage
   events, in session artifacts, and in the CLI footer. An unpriced model reports
   its tokens and leaves cost out, since cost is measured from the rates you give.
 
-Both options leave what the kernel permits untouched. Full details, including the
+It leaves what the kernel permits untouched. Full details, including the
 measured savings, are in
 [Token efficiency and cost](/guides/token-efficiency/).
 
@@ -1785,7 +1781,7 @@ subscriber and the CLI pass over them silently:
 | `agent-text` | Complete text of each AI message a turn produced, a code state's messages included (reported when its run settles, under the code state), with that message's `messageId`, always present for a completed message and absent only on a `partial: true` event from a failed turn |
 | `agent-text-delta` | Text chunks as the model produces them, attributed to the active state; render live typing without consuming `graph.streamEvents`. Emitted via the graph's native streaming for every session, whether you drive the graph with `invoke` or `stream`; when the model endpoint does not stream (`ARCHMAX_STREAMING=0`), the whole message arrives as one delta. A grader's tokens never stream as the session's text. A sub-workflow child's chunks are the child's own: they carry the child's `sessionId` and the dispatch's `subWorkflowDispatchId`, and never reach the caller as its text, so concurrent children cannot interleave into the caller's reply. |
 | `model-usage` | Per-turn tokens from the provider's own usage metadata, a grader's model calls included, under its grader state: `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheCreationTokens`, `model`, and `costUsd` when pricing is configured (the whole event is omitted when the endpoint reports no usage) |
-| `prompt-shaping` | Assembly-time summary of the model-facing payload: resolved prompt `profile`, the resolved prompt-cache mechanism, and any built-in tools `withheld` |
+| `prompt-shaping` | Assembly-time summary of the model-facing payload: the built-in tools it `withheld` |
 
 A session's total is the caller's to aggregate. `invoke` returning is the end of
 the turn, so that return is the signal to read a total; there is no session-end

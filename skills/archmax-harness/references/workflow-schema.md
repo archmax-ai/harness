@@ -48,7 +48,6 @@ settings:
   memoryLimitBytes: 67108864       # sandbox memory
   maxPtcCalls: 200                 # tools.* calls per evaluation
   maxResultChars: 20000            # characters of an evaluation's result
-  prompt_cache: { enabled: true, ttl: 5m }   # provider prompt caching; ttl 5m or 1h
 tests:                             # the case suite
   maxConcurrency: 1                # only 1 is accepted
   caseTimeoutMs: 120000            # wall clock per case
@@ -175,7 +174,6 @@ states:
 | `disabled` | `true` starts no new turns: `archmax run`, a host's turn, a follow-up message and a calling workflow's `archmax_workflow_<slug>` call are refused. `decide`, `reply` and `deliver` still work, so parked sessions finish. `archmax test` skips the suite and exits 0. Any value but absent, `null` or `false` disables, and a non-boolean is a validate error. |
 | `settings.model` | The model id every state runs on, over the endpoint the host configured. It overrides `ARCHMAX_MODEL`. An id only: a mapping with `temperature` is a load error. |
 | `settings.timeoutMs` | Bounds one sandbox evaluation (default 15000): an `archmax_eval` or `archmax_run` call, or a code state's whole script. `memoryLimitBytes`, `maxPtcCalls` and `maxResultChars` bound it too. |
-| `settings.prompt_cache` | `{ enabled, ttl: 5m \| 1h }`: provider prompt caching, on by default. |
 | `tests` | The case suite: `maxConcurrency` (only `1`), `caseTimeoutMs` (default 120000, per case) and `judge`, which `grade:` requires (`{}` is the env model; or `{ model, modelOptions: { temperature, maxTokens } }`). |
 | `tools` | `allow_always` and `forbid_always`: [Tool governance](#tool-governance). |
 | `skills` | `allow_always` and `forbid_always`, by slug: [Skill governance](#skill-governance). |

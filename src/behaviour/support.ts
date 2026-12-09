@@ -101,8 +101,11 @@ export interface ModelCall {
   humanTexts: string[];
   /** The tool answers the model was shown, correlated by the call id they answer. */
   toolAnswers: Array<{ callId: string; content: string; status?: string }>;
-  /** Each message's kind and its content parts, as the model was shown them (strings as one text part). */
-  parts: Array<{ type: string; parts: Array<{ type: string; [key: string]: unknown }> }>;
+  /**
+   * Each message's kind and its content parts, as the model was shown them (strings as one text
+   * part; `asString` says the content was a string).
+   */
+  parts: Array<{ type: string; asString: boolean; parts: Array<{ type: string; [key: string]: unknown }> }>;
 }
 
 /**
@@ -185,6 +188,7 @@ export class ScriptedModel extends BaseChatModel<BaseChatModelCallOptions> {
         }),
       parts: messages.map((m) => ({
         type: m.getType(),
+        asString: typeof m.content === "string",
         parts:
           typeof m.content === "string"
             ? [{ type: "text", text: m.content }]

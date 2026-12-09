@@ -81,7 +81,7 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "vitest run",
+    "test": "vitest run --exclude 'src/live/**'",
     "test:watch": "vitest",
     "docs:dev": "npm --prefix docs run dev",
     "docs:build": "npm --prefix docs run build",

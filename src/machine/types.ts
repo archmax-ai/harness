@@ -9,7 +9,6 @@ import type { z } from "zod";
 import type {
   allowEntrySchema,
   forbidEntrySchema,
-  machinePromptCacheSettingsSchema,
   machineSettingsSchema,
   machineSpecSchema,
   machineStateSchema,
@@ -156,9 +155,6 @@ export type WorkflowSkillsConfig = z.infer<typeof workflowSkillsConfigSchema>;
  */
 export type WorkflowMountsConfig = z.infer<typeof workflowMountsConfigSchema>;
 
-/** Workflow-declared provider prompt-cache settings. */
-export type MachinePromptCacheSettings = z.infer<typeof machinePromptCacheSettingsSchema>;
-
 /**
  * Sandbox and prompt-cache knobs declared at the spec root, plus `model`: the
  * model id every state of this workflow runs on unless the state names its own.
@@ -207,8 +203,6 @@ export interface HarnessSettings {
   memoryLimitBytes?: number;
   maxPtcCalls?: number | null;
   maxResultChars?: number;
-  /** Prompt-cache declaration, when present. */
-  promptCache?: { enabled?: boolean; ttl?: string };
 }
 
 /**

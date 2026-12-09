@@ -1774,7 +1774,6 @@ describe("the model a state's call runs on", () => {
 
   const stateModels: import("./middleware.js").StateModels = {
     modelFor: (state) => (state === "g" ? namedModel("state-model") : undefined),
-    cacheStrategyFor: (state) => (state === "g" ? "anthropic-compat" : "off"),
     idFor: (state) => (state === "g" ? "state-model-id" : "graph-default-id"),
   };
 
@@ -1787,14 +1786,9 @@ describe("the model a state's call runs on", () => {
     expect((await callIn("g")).model).toBe("graph-default");
   });
 
-  it("marks the static block from the strategy of the model in force", async () => {
-    // The workflow's own model caches nothing; the state's does, and the
-    // breakpoint follows the model that is about to be called.
-    expect((await callIn("g", stateModels, { cacheStrategy: "off", cacheTtl: "5m" })).marker).toEqual({
-      type: "ephemeral",
-      ttl: "5m",
-    });
-    expect((await callIn("done", stateModels, { cacheStrategy: "off", cacheTtl: "5m" })).marker).toBeUndefined();
+  it("writes no cache marker on the static block, whatever model is in force", async () => {
+    expect((await callIn("g", stateModels)).marker).toBeUndefined();
+    expect((await callIn("done", stateModels)).marker).toBeUndefined();
   });
 });
 
@@ -1841,45 +1835,33 @@ describe("workflow middleware prompt shaping", () => {
     return { request: seen, warnings };
   }
 
-  it("marks only the static block when caching over an OpenAI-compatible endpoint", async () => {
-    const { request } = await callWithShaping({
-      cacheStrategy: "anthropic-compat",
-      cacheTtl: "1h",
-    });
+  it("writes the system message as [static, volatile] with no cache marker", async () => {
+    const { request } = await callWithShaping({});
     const blocks = request.systemMessage.content;
-    expect(blocks[0].cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
-    expect(blocks[1].cache_control).toBeUndefined();
-    // The native strategies are LangChain's middleware, not ours: no model settings.
+    expect(blocks).toHaveLength(2);
+    expect(blocks.every((b) => b.cache_control === undefined)).toBe(true);
     expect(request.modelSettings).toBeUndefined();
   });
 
   /**
-   * The cache invariant the whole shaping exists for: a provider's cache key is
-   * a *prefix*, so what must hold still is the entire system message, not just
-   * the block that carries the breakpoint. Two calls of one turn — a grown
+   * The cache invariant the shaping keeps for whoever caches the prefix (the
+   * provider or a gateway): a cache key is a *prefix*, so what must hold still is
+   * the entire system message. Two calls of one turn — a grown
    * transcript, the same state — must produce identical bytes, clock included.
    */
   it("keeps the whole system message byte-identical across a turn's model calls", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       vi.setSystemTime(new Date("2026-09-10T14:31:07Z"));
-      const first = await callWithShaping({ cacheStrategy: "anthropic-compat", cacheTtl: "5m" });
+      const first = await callWithShaping({});
       // Later in the same turn: more messages, more seconds, same bucket.
       vi.setSystemTime(new Date("2026-09-10T14:38:52Z"));
-      const second = await callWithShaping({ cacheStrategy: "anthropic-compat", cacheTtl: "5m" });
+      const second = await callWithShaping({});
 
       const blocksOf = (r: typeof first) => r.request.systemMessage.content;
       expect(JSON.stringify(blocksOf(second))).toBe(JSON.stringify(blocksOf(first)));
     } finally {
       vi.useRealTimers();
-    }
-  });
-
-  it("adds no marker for the native strategies (LangChain's middleware owns them)", async () => {
-    for (const cacheStrategy of ["anthropic-native", "bedrock-native", "off"] as const) {
-      const { request } = await callWithShaping({ cacheStrategy });
-      const blocks = request.systemMessage.content;
-      expect(blocks.every((b) => b.cache_control === undefined)).toBe(true);
     }
   });
 
@@ -1893,14 +1875,9 @@ describe("workflow middleware prompt shaping", () => {
     expect(warnings).toEqual([]);
   });
 
-  it("leaves model settings untouched (provider caching is LangChain's middleware)", async () => {
-    const { request } = await callWithShaping({ cacheStrategy: "anthropic-compat" });
-    expect(request.modelSettings).toBeUndefined();
-  });
-
   it("never writes the deprecated systemPrompt field alongside systemMessage", async () => {
     // Changing both in one request is rejected by the agent node.
-    const { request } = await callWithShaping({ cacheStrategy: "anthropic-compat" });
+    const { request } = await callWithShaping({});
     expect(request.systemPrompt).toBe("STATIC PROMPT");
     expect(request.systemMessage.content).toHaveLength(2);
   });

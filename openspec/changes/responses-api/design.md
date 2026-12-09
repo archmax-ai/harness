@@ -90,8 +90,8 @@ passing LangChain's middleware itself.
 
 ### 5. Live suite, keyed by models, skipped by default
 
-`src/live/` (outside `src/behaviour/`, which uses a scripted model). It uses `describe.skipIf(!ARCHMAX_LIVE_MODELS)`, so
-`npm test` stays offline. It reads the endpoint from the usual `ARCHMAX_*` keys and runs once per id in
+`src/live/` (outside `src/behaviour/`, which uses a scripted model). It uses `describe.skipIf(!ARCHMAX_LIVE_MODELS)`, and
+`npm test` excludes `src/live/`, so it stays offline even when `.env` names models. It reads the endpoint from the usual `ARCHMAX_*` keys and runs once per id in
 `ARCHMAX_LIVE_MODELS` (comma-separated), in each API mode the suite is given, streamed and not.
 
 Per model, on a small workflow in the suite's own fixture workspace:
@@ -110,9 +110,11 @@ Recording the request rather than trusting "no error" is the point: a lost reaso
   not the edited content or tool calls, so the edit never reaches the model. → Audit task: list every place the
   runtime or Deep Agents rewrites a model-authored `AIMessage` (summarization, dangling tool calls, refusals, automated
   state markers). Keep `response_metadata` consistent, or drop `output` when editing.
-- **[Text-only block-list tool results are sent as JSON on Responses]** `asBlocks` goes with caching, but any other
-  `ToolMessage` whose content is a block list with no image would still be stringified. → Audit task: find tool
-  results built as block lists; send text as a string.
+- **[Text-only block-list tool results are sent as JSON on Responses]** Found in implementation: Deep Agents'
+  `read_file` always returns `[{ type: "text", text }]`, and LangChain's Responses converter stringifies any block list
+  without an image. → `toolResultTextMiddleware` sends a text-only result as its text on the request (both
+  compositions). It is marked as a `shortcut:` until LangChain converts these lists itself; a test pins the upstream
+  behaviour so we notice.
 - **[LiteLLM marks the last system block, which is the volatile block]** When the state changes or the clock bucket
   moves, the system cache is written again from the static block on. The runtime's own marker kept the static block
   cached across that. → Accepted; it is the endpoint's caching to tune (`cache_control_injection_points` can target a
