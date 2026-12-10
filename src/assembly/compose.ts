@@ -10,6 +10,7 @@
  * inherited denials are what varies.
  */
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import { ToolMessage, type BaseMessage } from "@langchain/core/messages";
 import type { StructuredTool } from "@langchain/core/tools";
 import type { BaseCheckpointSaver } from "@langchain/langgraph";
 import { mergeConfigs } from "@langchain/core/runnables";
@@ -44,12 +45,11 @@ import type { SessionZoneRouter } from "../core/session-zone.js";
 import type { SkillPrefixes, SkillRegistry } from "../core/skills.js";
 import { TOOL_MOCK_MIDDLEWARE_NAME } from "../core/tool-mocks.js";
 import { withoutDeletion } from "../core/workspace-router.js";
-import type { PricingTable, UsageTracker } from "../core/usage.js";
+import { modelIdOf, type PricingTable, type UsageTracker } from "../core/usage.js";
 import { UsageMeter } from "../core/usage-meter.js";
 import type { Telemetry } from "../core/telemetry.js";
 import type { Workspace } from "../core/workspace.js";
 import type { MountPrefixes } from "../core/zones.js";
-import { loadPromptCacheEnv } from "../env.js";
 import { workflowDenials, type GovernanceRule } from "../kernel/kernel.js";
 import { TASK_TOOL, type WorkflowMachine } from "../machine/machine.js";
 import { WorkflowLoadError } from "../machine/load-spec.js";
@@ -65,19 +65,9 @@ import { createQuickJsSandboxRuntime } from "../sandbox/runtime.js";
 import { createInterpreter } from "../sandbox/tools.js";
 import { createWorkflowInstrumentation, type StateModels } from "../workflow/middleware.js";
 import { resolveCodeScript, workflowPaths } from "../workflow/paths.js";
-import {
-  compatCacheMarker,
-  createProviderCacheMiddleware,
-  modelIdOf,
-  NATIVE_CACHE_STRATEGIES,
-  resolveCacheStrategy,
-  resolvePromptCacheConfig,
-  threadCacheMiddleware,
-  type PromptCacheStrategy,
-} from "../workflow/prompt-cache.js";
 import { renderWorkflowPrompt, stripHtmlComments } from "../workflow/render-prompt.js";
 import { describeMachineTopology } from "../workflow/session-artifacts.js";
-import { currentWorkflowState, workflowStateSchema } from "../workflow/state.js";
+import { workflowStateSchema } from "../workflow/state.js";
 import {
   createSubWorkflowDispatcher,
   SubWorkflowError,
@@ -249,8 +239,8 @@ function withoutSection(text: string, heading: string): string {
  * Agents builds the filesystem tools per agent. When the upstream lines are
  * gone the description is left as it is and one `warning` says so.
  *
- * Both compositions install it, ahead of the provider cache and the host's
- * middleware, so the first call they see already carries the final definition.
+ * Both compositions install it, ahead of the host's middleware, so the first
+ * call they see already carries the final definition.
  */
 export function readFileContractMiddleware(
   emit: WorkflowEventEmitter,
@@ -284,15 +274,49 @@ export function readFileContractMiddleware(
   }) as unknown as AgentMiddleware;
 }
 
+/** `message` as its text when it is a tool result of text blocks only, else `message` itself. */
+export function toolResultAsText(message: BaseMessage): BaseMessage {
+  const { content } = message;
+  if (!ToolMessage.isInstance(message) || !Array.isArray(content) || content.length === 0) return message;
+  if (!content.every((block) => typeof block === "object" && block !== null && block.type === "text")) return message;
+  // A copy: the session keeps the result as the tool wrote it.
+  const copy = Object.assign(Object.create(Object.getPrototypeOf(message) as object) as ToolMessage, message);
+  copy.content = content.map((block) => (block as { text?: unknown }).text ?? "").join("\n");
+  return copy;
+}
+
 /**
- * The `read_file` contract and, when the host turned it on, the image reads —
- * one pair both compositions install at the same depth.
+ * Sends a tool result made of text blocks only (Deep Agents' `read_file` returns
+ * one) as its text. LangChain's Responses API converter sends any such result as
+ * `JSON.stringify(content)`, so the model would read every file as escaped JSON;
+ * chat completions takes either form. The change is on the request only.
+ *
+ * shortcut: works around `@langchain/openai`'s Responses converter (1.8.7), which
+ * turns only image-bearing block lists into input items; drop it once text-only
+ * lists are converted too.
+ */
+export function toolResultTextMiddleware(): AgentMiddleware {
+  return createMiddleware({
+    name: "ToolResultText",
+    wrapModelCall: async (request: AnyModelCallRequest, handler: AnyModelCallHandler) => {
+      const messages = request.messages.map(toolResultAsText);
+      const next = messages.every((m, i) => m === request.messages[i]) ? request : { ...request, messages };
+      return asModelCallResult(await handler(next), "tool result text");
+    },
+  }) as unknown as AgentMiddleware;
+}
+
+/**
+ * The `read_file` contract, the image reads when the host turned them on, and
+ * text-only tool results as text — what both compositions install at the same
+ * depth. The text conversion goes last, so it sees the messages as sent.
  */
 export function fileReadMiddleware(ctx: AssemblyContext): AgentMiddleware[] {
   const images = resolveImageReads(ctx.params.images);
   return [
     readFileContractMiddleware(ctx.emit, { images: images !== null }),
     ...(images ? [imageReadMiddleware(ctx.backend, images)] : []),
+    toolResultTextMiddleware(),
   ];
 }
 
@@ -353,19 +377,13 @@ export function renderSystemPrompt(
  * state declares. Resolved here, once per composition, so a configuration
  * problem surfaces at assembly rather than mid-session and the per-call path is
  * a map lookup.
- *
- * The cache strategy travels with the model, because that is what it is a
- * property of: a state running on Claude behind an OpenAI-compatible endpoint
- * needs the explicit breakpoint whatever the workflow's own model is.
  */
 function resolveStateModels(
   ctx: AssemblyContext,
   machine: WorkflowMachine,
   workflow: string,
-  cacheEnabled: boolean,
 ): {
   workflowModel: BaseChatModel;
-  workflowCacheStrategy: PromptCacheStrategy;
   stateModels: StateModels;
   graderModels: (state: string) => { model: BaseChatModel; id?: string };
 } {
@@ -387,30 +405,15 @@ function resolveStateModels(
 
   // The id of a model, read from the instance so every route to one answers the
   // same way — a declared id, `ARCHMAX_MODEL`, an explicit `model`, a
-  // `modelFactory`. Memoized per instance beside the cache strategy, which is
-  // the other thing resolved once here rather than per call. A model exposing no
-  // id resolves to `undefined`: cost then falls back to the response's own id or
-  // is omitted, exactly as before.
+  // `modelFactory`. Memoized per instance. A model exposing no id resolves to
+  // `undefined`: cost then falls back to the response's own id or is omitted.
   const ids = new Map<BaseChatModel, string | undefined>();
   const idOf = (model: BaseChatModel): string | undefined => {
     if (!ids.has(model)) ids.set(model, modelIdOf(model) || undefined);
     return ids.get(model);
   };
 
-  const strategies = new Map<BaseChatModel, PromptCacheStrategy>();
-  const strategyOf = (model: BaseChatModel): PromptCacheStrategy => {
-    let strategy = strategies.get(model);
-    if (strategy === undefined) {
-      strategy = resolveCacheStrategy(model, cacheEnabled);
-      // `unsupported` is not warned about: the providers behind such a model cache
-      // a stable prefix automatically, and the `prompt-shaping` event names it.
-      strategies.set(model, strategy);
-    }
-    return strategy;
-  };
-
   const workflowModel = ctx.agentModel(machine.spec.settings?.model);
-  const workflowCacheStrategy = strategyOf(workflowModel);
 
   // Built here, not per call: one model per distinct id, and an id the endpoint
   // cannot serve fails while assembling rather than in the middle of a session.
@@ -428,32 +431,10 @@ function resolveStateModels(
     byState.set(state, ctx.agentModel(id));
   }
 
-  // LangChain's native caching middlewares are graph-level and cannot vary per
-  // call, so they stay wired from the workflow's model; a state whose model
-  // wants a different native mechanism is named rather than silently mis-cached.
-  for (const [state, model] of byState) {
-    const strategy = strategyOf(model);
-    if (!NATIVE_CACHE_STRATEGIES.has(strategy) && !NATIVE_CACHE_STRATEGIES.has(workflowCacheStrategy)) {
-      continue;
-    }
-    if (strategy === workflowCacheStrategy) continue;
-    warn(
-      `State '${state}' of workflow '${workflow}' runs on a model whose prompt-cache mechanism ` +
-        `('${strategy}') differs from the workflow model's ('${workflowCacheStrategy}'). ` +
-        `Provider-native caching is graph-level and stays wired from the workflow model, so ` +
-        `this state's calls are cached as '${workflowCacheStrategy}' allows.`,
-    );
-  }
-
   return {
     workflowModel,
-    workflowCacheStrategy,
     stateModels: {
       modelFor: (state) => byState.get(state),
-      cacheStrategyFor: (state) => {
-        const model = byState.get(state);
-        return model ? strategyOf(model) : workflowCacheStrategy;
-      },
       idFor: (state) => idOf(byState.get(state) ?? workflowModel),
     },
     graderModels: (state) => {
@@ -513,30 +494,17 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
   const interpreter = createInterpreter({ executor, ptcNames: [], ptcGateway });
   emit({ type: "interpreter-enabled" });
 
-  // Prompt caching: resolved from the models once, here, so an unsupported model
-  // is reported at assembly rather than discovered per call.
-  const cacheConfig = resolvePromptCacheConfig({
-    option: params.promptCache,
-    spec: settings.promptCache,
-    env: loadPromptCacheEnv(),
-  });
-  // Which model each state runs on, and therefore which cache mechanism its
-  // calls use. `workflowModel` is this machine's own — `settings.model` when it
-  // declares one — so the graph default and the native caching middleware follow
-  // the workflow rather than the process environment.
-  const { workflowModel, workflowCacheStrategy: cacheStrategy, stateModels, graderModels } = resolveStateModels(
-    ctx,
-    target,
-    input.workflow,
-    cacheConfig.enabled,
-  );
+  // Which model each state runs on. `workflowModel` is this machine's own —
+  // `settings.model` when it declares one — so the graph default follows the
+  // workflow rather than the process environment.
+  const { workflowModel, stateModels, graderModels } = resolveStateModels(ctx, target, input.workflow);
   // Built-ins no state of this workflow discloses, reported so a host sees what
   // the model is never shown: `task`, in every state of every assembly.
   const disclosedAnywhere = new Set(
     Object.keys(target.spec.states).flatMap((slug) => [...target.disclosedTools(slug)]),
   );
   const withheld = [TASK_TOOL].filter((tool) => !disclosedAnywhere.has(tool));
-  emit({ type: "prompt-shaping", cache: cacheStrategy, withheld });
+  emit({ type: "prompt-shaping", withheld });
 
   // One dispatcher per composition, so the depth, cycle and concurrency bounds
   // are enforced in one place and every dispatch is reported the same way. A
@@ -603,7 +571,7 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     subWorkflows: dispatcher,
     onEvent: emit,
     // Validated by `createAgent`; a pin reaches every child composed from the same params.
-    promptShaping: { cacheStrategy, cacheTtl: cacheConfig.ttl, clock: parseClock(params.clock ?? "") },
+    promptShaping: { clock: parseClock(params.clock ?? "") },
     stateModels,
     workspace,
     workflowName: input.workflow,
@@ -620,20 +588,6 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     entrySize: (path) => workspaceEntrySize(ctx.backend, path),
   });
 
-  // Native Anthropic/Bedrock caching is LangChain's own middleware; the
-  // OpenAI-compatible Claude path is marked by the runtime: the workflow
-  // instrumentation marks the static system block, and the thread cache marks the
-  // messages. Both ask the model in force for the call's state, by the same rule.
-  const providerCacheMiddleware = createProviderCacheMiddleware(cacheStrategy, cacheConfig.ttl);
-  const threadCache = cacheConfig.enabled
-    ? threadCacheMiddleware((request) =>
-        compatCacheMarker(
-          stateModels.cacheStrategyFor(currentWorkflowState(request.state, target.entry)),
-          cacheConfig.ttl,
-        ),
-      )
-    : null;
-
   // Without `delete`: Deep Agents' own recursive `delete` tool stays out, and
   // `remove_file` is the agent's one way to delete a file.
   const backend = withoutDeletion(ctx.backend);
@@ -649,9 +603,6 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     instrumentation.middleware,
     // Inside the workflow's own, so a governed read is decided before either acts.
     ...fileReadMiddleware(ctx),
-    ...(providerCacheMiddleware ? [providerCacheMiddleware] : []),
-    // After the image reads, so the thread's markers land on the messages as sent.
-    ...(threadCache ? [threadCache] : []),
     ...(params.middleware ?? []),
     // Last: around the state's own model call and nothing else.
     instrumentation.modelCallMiddleware,

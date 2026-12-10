@@ -868,10 +868,11 @@ entries and the tools blocks"), and no `*` entry reaches the advance.
 
 `settings` SHALL accept `model` (a non-empty model id every state of this workflow runs on),
 `timeoutMs` (default 15000 ms for sandbox execution),
-`memoryLimitBytes`, `maxPtcCalls` (integer at least 0, or `null`), `maxResultChars`
-and `prompt_cache: { enabled?, ttl? }`, and no other key; omitted fields take the runtime default.
-Summarisation is Deep Agents' own at its defaults: `settings` SHALL accept no key that configures it,
-and a `context` key SHALL fail loading as an unrecognized key. `tests` SHALL
+`memoryLimitBytes`, `maxPtcCalls` (integer at least 0, or `null`) and `maxResultChars`, and no other
+key; omitted fields take the runtime default. `settings` SHALL NOT accept `prompt_cache`: prompt caching
+is configured on the endpoint, not in the spec. Summarisation is Deep Agents' own at its defaults:
+`settings` SHALL accept no key that configures it, and a `context` key SHALL fail loading as an
+unrecognized key. `tests` SHALL
 accept `maxConcurrency` (positive integer; a value above 1 is a document-level error because
 cases run sequentially), `caseTimeoutMs`, and, under the key `judge: { model?, modelOptions? }`,
 the model a case's `grade` assertion scores with, which `settings.model` SHALL NOT change and
@@ -907,6 +908,11 @@ no `extensions` block.
 - **WHEN** a spec declares `settings: { forbid_tools: [...] }`
 - **THEN** loading fails naming the unrecognized key: tool and skill governance is declared only in
   the `tools` and `skills` blocks
+
+#### Scenario: Prompt caching is not a setting
+
+- **WHEN** a spec declares `settings: { prompt_cache: { enabled: true } }`
+- **THEN** loading fails naming the unrecognized key `prompt_cache`
 
 #### Scenario: The workflow model and the grader's model are separate
 

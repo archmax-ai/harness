@@ -804,7 +804,7 @@ the `grader` model role, and a sub-workflow runs on what its own spec declares.
 
 `archmax validate` warns when a state repeats the workflow's id. See
 [`model`](/reference/machine-spec/#model) for the full precedence chain and how it interacts with
-prompt caching and per-model pricing.
+per-model pricing.
 
 ## Taking a workflow out of service
 

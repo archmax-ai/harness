@@ -322,13 +322,9 @@ export type WorkflowEventPayload =
        */
       auxiliary?: true;
     }
-  // The resolved model-facing payload shape for this assembly: the prompt-cache
-  // mechanism resolved for the model, and any built-in tools the assembly
-  // withholds. `cache` is a `PromptCacheStrategy`, kept as a plain string here so
-  // this core module stays independent of `workflow/`.
+  // The model-facing payload shape for this assembly: the built-in tools it withholds.
   | {
       type: "prompt-shaping";
-      cache: string;
       withheld: string[];
     };
 
@@ -530,10 +526,7 @@ export function renderEventLine(event: WorkflowLifecycleEvent): string | null {
       // model's transcript, where it never appears.
       return event.origin ? `${event.reason} (called from a ${originLabel(event.origin)})` : event.reason;
     case "prompt-shaping":
-      return (
-        `[workflow] prompt cache ${event.cache}` +
-        (event.withheld.length ? ` (withheld: ${event.withheld.join(", ")})` : "")
-      );
+      return `[workflow] withheld tools: ${event.withheld.length ? event.withheld.join(", ") : "none"}`;
     case "sub-workflow-start":
       return `[workflow] running sub-workflow '${event.workflow}' from '${event.state}'`;
     case "sub-workflow-result":

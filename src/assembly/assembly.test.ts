@@ -5,8 +5,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { FakeListChatModel } from "@langchain/core/utils/testing";
 import { AGENT_DEFAULT_CONFIG } from "../agent.js";
-import { assertNoReservedToolNames, ReservedToolNameError } from "../machine/tool-names.js";
+import { assertNoReservedToolNames, NOTE_TOOL, ReservedToolNameError } from "../machine/tool-names.js";
 import { createAgent } from "./index.js";
+import { toolResultAsText } from "./compose.js";
+import { convertMessagesToResponsesInput } from "@langchain/openai";
+import { AIMessage, ToolMessage } from "@langchain/core/messages";
+import { asModelCallResult } from "../core/deepagents.js";
+import { runtimeNote } from "../core/messages.js";
 import { resolveTrigger, UnknownTriggerError } from "../machine/triggers.js";
 import { WorkflowLoadError } from "../machine/load-spec.js";
 import { SessionNotParkedError } from "../sessions/resume.js";
@@ -365,52 +370,37 @@ describe("createAgent model factory", () => {
     expect(ignored[0]).toContain("modelFactory");
   });
 
-  it("reports the cache mechanism per model, and names a state whose model wants another", async () => {
+  it("warns once when the env model asks for reasoning on chat completions", async () => {
     const root = makeWorkspace({
-      "workflows/p/workflow.yaml": [
-        "settings: { model: compat-claude }",
-        "states:",
-        "  triage:",
-        "    triggers: { manual: }",
-        "    transitions: [{ to: draft, description: hand over }]",
-        "  draft:",
-        "    model: native-claude",
-        "    transitions: [{ to: extract, description: hand over }]",
-        "  extract:",
-        "    model: no-cache-model",
-        "    transitions: [{ to: done, description: finish }]",
-        "  done:",
-      ].join("\n"),
+      "workflows/p/workflow.yaml": ["states:", "  start: { triggers: { manual: } }"].join("\n"),
     });
+    vi.stubEnv("ARCHMAX_API_BASE_URL", "https://example.test/v1");
+    vi.stubEnv("ARCHMAX_API_KEY", "key");
+    vi.stubEnv("ARCHMAX_MODEL", "model-x");
+    vi.stubEnv("ARCHMAX_REASONING_EFFORT", "high");
 
-    // Three mechanisms in one workflow: Claude over an OpenAI-compatible
-    // endpoint (an explicit breakpoint), a native `ChatAnthropic` (LangChain's
-    // graph-level middleware), and a model with no known mechanism.
-    const models: Record<string, BaseChatModel> = {
-      "compat-claude": { getName: () => "ChatOpenAI", model: "claude-sonnet-x" } as unknown as BaseChatModel,
-      "native-claude": { getName: () => "ChatAnthropic", model: "claude-opus-x" } as unknown as BaseChatModel,
-      "no-cache-model": { getName: () => "ChatOpenAI", model: "some-other-model" } as unknown as BaseChatModel,
+    const reasoningWarnings = async (params: { model?: BaseChatModel }): Promise<string[]> => {
+      const warnings: string[] = [];
+      await createAgent({
+        workflow: "p",
+        ...params,
+        workspace: { rootDir: root },
+        onEvent: (event) => {
+          if (event.type === "warning" && event.message.includes("ARCHMAX_REASONING_EFFORT")) {
+            warnings.push(event.message);
+          }
+        },
+      });
+      return warnings;
     };
 
-    const warnings: string[] = [];
-    await createAgent({
-      workflow: "p",
-      modelFactory: (_role, _env, requested) => models[requested ?? ""] ?? stubModel,
-      workspace: { rootDir: root },
-      onEvent: (event) => {
-        if (event.type === "warning") warnings.push(event.message);
-      },
-    });
-
-    // Native caching is graph-level, so the state that wants it while the
-    // workflow's model does not is named rather than silently mis-cached. The
-    // model with no mechanism is not warned about: its provider caches a stable
-    // prefix on its own, and the `prompt-shaping` event already names it.
-    const cacheWarnings = warnings.filter((message) => /cach/i.test(message));
-    expect(cacheWarnings).toHaveLength(1);
-    expect(cacheWarnings[0]).toContain("State 'draft'");
-    expect(cacheWarnings[0]).toContain("anthropic-native");
-    expect(cacheWarnings.filter((message) => message.includes("some-other-model"))).toEqual([]);
+    // The default Responses API keeps the reasoning, so there is nothing to say.
+    expect(await reasoningWarnings({})).toEqual([]);
+    vi.stubEnv("ARCHMAX_API_MODE", "chat");
+    expect(await reasoningWarnings({})).toHaveLength(1);
+    // A host's own model is the host's business.
+    expect(await reasoningWarnings({ model: stubModel })).toEqual([]);
+    vi.unstubAllEnvs();
   });
 
   it("says nothing about models when the spec declares none", async () => {
@@ -432,7 +422,93 @@ describe("createAgent model factory", () => {
   });
 });
 
-describe("prompt caching over ChatOpenAI", () => {
+describe("text-only tool results on the Responses API", () => {
+  const outputOf = (message: ToolMessage) =>
+    (convertMessagesToResponsesInput({ messages: [message], zdrEnabled: false, model: "m" })[0] as { output?: unknown })
+      .output;
+  const readResult = () =>
+    new ToolMessage({ content: [{ type: "text", text: "@@ lines 1-2 @@\nline one" }], tool_call_id: "c1" });
+
+  // The upstream behaviour the workaround exists for; when this fails, LangChain
+  // converts text-only lists itself and `toolResultTextMiddleware` can go.
+  it("LangChain sends a text-only block list as a JSON string", () => {
+    expect(outputOf(readResult())).toBe(JSON.stringify(readResult().content));
+  });
+
+  it("is sent as its text once converted, and the original is left as the tool wrote it", () => {
+    const original = readResult();
+    const sent = toolResultAsText(original) as ToolMessage;
+    expect(outputOf(sent)).toBe("@@ lines 1-2 @@\nline one");
+    expect(sent.tool_call_id).toBe("c1");
+    expect(Array.isArray(original.content)).toBe(true);
+  });
+
+  it("leaves a result with an image, or with string content, as it is", () => {
+    const image = new ToolMessage({
+      content: [
+        { type: "text", text: "a" },
+        { type: "image", source_type: "base64", mime_type: "image/png", data: "AA==" },
+      ],
+      tool_call_id: "c2",
+    });
+    const text = new ToolMessage({ content: "plain", tool_call_id: "c3" });
+    expect(toolResultAsText(image)).toBe(image);
+    expect(toolResultAsText(text)).toBe(text);
+  });
+});
+
+describe("assistant turns on the Responses API", () => {
+  const sent = (message: BaseMessage) =>
+    convertMessagesToResponsesInput({ messages: [message], zdrEnabled: false, model: "m" }) as unknown as Array<
+      Record<string, unknown>
+    >;
+  const reasoning = { id: "rs_1", type: "reasoning", summary: [], encrypted_content: "opaque" };
+  const call = { type: "function_call", call_id: "c1", name: "lookup", arguments: '{"q":"long"}' };
+  const modelTurn = () =>
+    new AIMessage({
+      content: "",
+      tool_calls: [{ id: "c1", name: "lookup", args: { q: "long" } }],
+      additional_kwargs: { reasoning },
+      response_metadata: { output: [reasoning, call] },
+    });
+
+  // Why the seam in `core/deepagents.ts` exists: `output` wins over the message's fields.
+  it("LangChain replays `output` verbatim, whatever the message's fields say", () => {
+    const edited = modelTurn();
+    edited.tool_calls = [{ id: "c1", name: "lookup", args: { q: "edited" } }];
+    expect(sent(edited)).toEqual([reasoning, call]);
+  });
+
+  it("the repair of a foreign-class message keeps `output`", () => {
+    const { content, tool_calls, additional_kwargs, response_metadata } = modelTurn();
+    const foreign = { type: "ai", content, tool_calls, additional_kwargs, response_metadata };
+    const repaired = asModelCallResult(foreign, "test") as AIMessage;
+    expect(repaired).not.toBe(foreign);
+    expect(sent(repaired)).toEqual([reasoning, call]);
+  });
+
+  it("Deep Agents' argument truncation is sent as edited, with its reasoning", () => {
+    // The message summarization builds: content, truncated calls, `additional_kwargs`, no metadata.
+    const original = modelTurn();
+    const truncated = new AIMessage({
+      content: original.content,
+      tool_calls: [{ id: "c1", name: "lookup", args: { q: "...(argument truncated)" } }],
+      additional_kwargs: original.additional_kwargs,
+    });
+    const items = sent(truncated);
+    expect(items[0]).toMatchObject({ type: "reasoning", encrypted_content: "opaque" });
+    expect(items.find((item) => item.type === "function_call")).toMatchObject({
+      arguments: '{"q":"...(argument truncated)"}',
+    });
+  });
+
+  it("a runtime note is sent from its own fields", () => {
+    const [note] = runtimeNote("event", "text");
+    expect(sent(note!).find((item) => item.type === "function_call")).toMatchObject({ name: NOTE_TOOL });
+  });
+});
+
+describe("prompt shaping over ChatOpenAI", () => {
   /** Named as LangChain names the client, serving `model`, recording each call's system blocks. */
   class OpenAiCaptureModel extends SimpleChatModel {
     static lc_name(): string {
@@ -465,7 +541,6 @@ describe("prompt caching over ChatOpenAI", () => {
     const agent = await createAgent({
       workflow: "p",
       model: model as unknown as BaseChatModel,
-      promptCache: { enabled: true, ttl: "5m" },
       workspace: { rootDir: root, sessionStore: createMemorySessionStore() },
       onEvent: (event) => events.push(event),
     });
@@ -477,20 +552,15 @@ describe("prompt caching over ChatOpenAI", () => {
 
   const shaping = (events: WorkflowLifecycleEvent[]) => events.find((e) => e.type === "prompt-shaping");
 
-  it("places no marker and raises no warning for a model with no marker mechanism", async () => {
-    const { blocks, events } = await oneTurn("gpt-5");
-    expect(blocks.length).toBeGreaterThan(0);
-    expect(blocks.every((block) => block.cache_control === undefined)).toBe(true);
-    const warnings = events.flatMap((e) => (e.type === "warning" ? [e.message] : []));
-    expect(warnings.filter((message) => /cach/i.test(message))).toEqual([]);
-    expect(shaping(events)).toMatchObject({ cache: "unsupported" });
-  });
-
-  // The control: the same capture sees the breakpoint when there is one to place.
-  it("marks the static block for Claude over the same client", async () => {
-    const { blocks, events } = await oneTurn("claude-sonnet-x");
-    expect(blocks[0]?.cache_control).toEqual({ type: "ephemeral", ttl: "5m" });
-    expect(shaping(events)).toMatchObject({ cache: "anthropic-compat" });
+  it("places no marker and raises no cache warning, Claude or not", async () => {
+    for (const id of ["gpt-5", "claude-sonnet-x"]) {
+      const { blocks, events } = await oneTurn(id);
+      expect(blocks.length).toBeGreaterThan(0);
+      expect(blocks.every((block) => block.cache_control === undefined)).toBe(true);
+      const warnings = events.flatMap((e) => (e.type === "warning" ? [e.message] : []));
+      expect(warnings.filter((message) => /cach/i.test(message))).toEqual([]);
+      expect(shaping(events)).not.toHaveProperty("cache");
+    }
   });
 
   // Deep Agents injects no `task` guidance, so a governed turn has nothing to

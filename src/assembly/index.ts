@@ -81,7 +81,6 @@ import { createSessionFiles, isPlainFileName } from "../core/attachments.js";
 import { turnAnchorOf } from "../core/messages.js";
 import { BackendCheckpointSaver } from "../workflow/checkpointer.js";
 import { DEFAULT_WORKFLOW, workflowPaths } from "../workflow/paths.js";
-import type { PromptCacheOptions } from "../workflow/prompt-cache.js";
 import { createPlainTurnRunner } from "../workflow/turn-runner.js";
 import { Telemetry } from "../core/telemetry.js";
 import { composeGoverned, renderSystemPrompt, sessionBinder, type AssemblyContext } from "./compose.js";
@@ -305,8 +304,6 @@ export interface CreateAgentParams {
    * what is pending: the runtime holds no queue and schedules nothing.
    */
   deliveries?: DeliverySource;
-  /** Provider prompt caching for the stable prompt prefix (on by default, 5-minute lifetime). */
-  promptCache?: PromptCacheOptions;
   /**
    * Token prices in USD per 1M tokens, keyed by model id (`default` applies to
    * any). Makes `costUsd` appear on usage events, in artifacts and in the CLI
@@ -416,7 +413,19 @@ export async function createAgent(params: CreateAgentParams = {}): Promise<Agent
   // what actually reads them: a caller supplying an explicit `model` never loads it.
   let cachedEnv: AgentEnv | undefined;
   const env = (): AgentEnv => (cachedEnv ??= loadEnv());
-  const model = params.model ?? (params.modelFactory ? params.modelFactory("agent", env) : createChatModel());
+  const model = params.model ?? (params.modelFactory ? params.modelFactory("agent", env) : createChatModel(env()));
+  if (params.model === undefined && !params.modelFactory) {
+    const { apiMode, reasoningEffort } = env();
+    if (apiMode === "chat" && reasoningEffort) {
+      emit({
+        type: "warning",
+        scope: "workflow",
+        message:
+          `ARCHMAX_REASONING_EFFORT is set, but ARCHMAX_API_MODE=chat sends no reasoning back: ` +
+          `the model's reasoning is not kept between model calls. Use the default Responses API to keep it.`,
+      });
+    }
+  }
   // The model a *state* runs on: a workflow may name an id at either position
   // (`settings.model`, a state's `model`), resolved through the same factory seam
   // as every other model and memoized per distinct id, so one model is built per

@@ -42,6 +42,33 @@ npm run dev -- test order-lookup --root examples/customer-support
 npm run dev -- validate order-lookup --root examples/customer-support
 ```
 
+### The live suite
+
+`src/live/` runs real models through a real endpoint. `npm test` leaves it out;
+`npx vitest run src/live` runs it, and skips it until `ARCHMAX_LIVE_MODELS` (in the shell
+or `.env`) names some. Each model runs a small workflow (a tool loop, a state
+change, a park and a reply) in each API mode, streamed and not. On the Responses API it
+checks that every later request carries every earlier reasoning item unchanged. For a
+Claude id it also checks that a later call reads the prompt cache.
+
+Point it at a LiteLLM proxy whose config turns on Claude caching:
+
+```yaml
+litellm_settings:
+  enable_anthropic_prompt_caching: true
+```
+
+Then, with `ARCHMAX_API_BASE_URL` and `ARCHMAX_API_KEY` in the shell or in `.env`:
+
+```bash
+ARCHMAX_LIVE_MODELS="anthropic/claude-sonnet-4-5,bedrock/claude-sonnet-4-5,gpt-5-mini,deepseek/deepseek-reasoner,gemini/gemini-2.5-flash" \
+  npx vitest run src/live
+```
+
+The ids are the proxy's model names, as its `/models` lists them. `ARCHMAX_LIVE_API_MODES` narrows the modes
+(default `responses,chat`), and `ARCHMAX_REASONING_EFFORT` sets the effort (default
+`low`). The suite costs real tokens: name only the models you are checking.
+
 ## Editor setup
 
 TypeScript and ESLint read the repo's own config files, so any editor with the

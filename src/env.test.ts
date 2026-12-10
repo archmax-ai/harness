@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { AIMessage, HumanMessage, ToolMessage, type BaseMessage } from "@langchain/core/messages";
-import { runtimeNote } from "./core/messages.js";
 import {
   BUNDLED_AUTHORING_SKILL_DIR,
   createChatModel,
@@ -22,6 +21,8 @@ const KEYS = [
   "ARCHMAX_TEMPERATURE",
   "ARCHMAX_MAX_TOKENS",
   "ARCHMAX_STREAMING",
+  "ARCHMAX_API_MODE",
+  "ARCHMAX_REASONING_EFFORT",
 ];
 
 function clearAll(): void {
@@ -134,6 +135,19 @@ describe("loadEnv", () => {
     vi.stubEnv("ARCHMAX_STREAMING", "maybe");
     expect(() => loadEnv()).toThrow(/ARCHMAX_STREAMING/);
   });
+
+  it("parses ARCHMAX_API_MODE and passes ARCHMAX_REASONING_EFFORT through", () => {
+    clearAll();
+    vi.stubEnv("ARCHMAX_API_BASE_URL", "https://example.test/v1");
+    vi.stubEnv("ARCHMAX_API_KEY", "key-1");
+    vi.stubEnv("ARCHMAX_MODEL", "model-1");
+    expect(loadEnv()).toMatchObject({ apiMode: undefined, reasoningEffort: undefined });
+    vi.stubEnv("ARCHMAX_API_MODE", "Chat");
+    vi.stubEnv("ARCHMAX_REASONING_EFFORT", "xhigh");
+    expect(loadEnv()).toMatchObject({ apiMode: "chat", reasoningEffort: "xhigh" });
+    vi.stubEnv("ARCHMAX_API_MODE", "completions");
+    expect(() => loadEnv()).toThrow(/ARCHMAX_API_MODE must be one of responses, chat/);
+  });
 });
 
 describe("createChatModel streaming", () => {
@@ -145,6 +159,24 @@ describe("createChatModel streaming", () => {
     };
     expect(createChatModel(base).streaming).toBe(true);
     expect(createChatModel({ ...base, streaming: false }).streaming).toBe(false);
+  });
+});
+
+describe("createChatModel API mode", () => {
+  const base: AgentEnv = { apiBaseUrl: "https://example.test/v1", apiKey: "key", model: "model-x" };
+  type Built = { useResponsesApi: boolean; reasoning?: { effort?: string } };
+
+  it("calls the Responses API by default, and chat completions on chat", () => {
+    expect((createChatModel(base) as unknown as Built).useResponsesApi).toBe(true);
+    expect((createChatModel({ ...base, apiMode: "chat" }) as unknown as Built).useResponsesApi).toBe(false);
+  });
+
+  it("requests the configured reasoning effort in either mode", () => {
+    for (const apiMode of ["responses", "chat"] as const) {
+      const model = createChatModel({ ...base, apiMode, reasoningEffort: "high" }) as unknown as Built;
+      expect(model.reasoning).toEqual({ effort: "high" });
+    }
+    expect((createChatModel(base) as unknown as Built).reasoning).toBeUndefined();
   });
 });
 
@@ -173,11 +205,12 @@ const seamOf = (model: unknown): ConverterSeam["completions"] =>
 const RAW_CHUNK = { id: "chatcmpl-1", model: "model-x", choices: [{ index: 0, delta: {} }] };
 const RAW_RESPONSE = { id: "chatcmpl-1", model: "model-x", choices: [{ index: 0 }] };
 
-describe("createChatModel role normalization", () => {
+describe("createChatModel role normalization (chat mode)", () => {
   const env: AgentEnv = {
     apiBaseUrl: "https://example.test/v1",
     apiKey: "key",
     model: "model-x",
+    apiMode: "chat",
   };
 
   it("reads a streaming delta that names no role as the assistant's turn", () => {
@@ -244,11 +277,12 @@ describe("createChatModel role normalization", () => {
   });
 });
 
-describe("createChatModel reasoning passback", () => {
+describe("createChatModel chat mode sends no reasoning back", () => {
   const env: AgentEnv = {
     apiBaseUrl: "https://example.test/v1",
     apiKey: "key",
     model: "model-x",
+    apiMode: "chat",
   };
 
   /** Run one model call against a stubbed endpoint and return the request's messages. */
@@ -287,33 +321,23 @@ describe("createChatModel reasoning passback", () => {
     return body!.messages;
   }
 
-  const thinkingTurn = (): BaseMessage[] => [
-    new HumanMessage("refund order 7"),
-    new AIMessage({
-      content: "",
-      tool_calls: [{ id: "call_1", name: "fetch", args: {} }],
-      additional_kwargs: { reasoning_content: "look the order up first" },
-    }),
-    new ToolMessage({ content: "order 7", tool_call_id: "call_1" }),
-    ...runtimeNote("decision", "[decision] fetch -> check-fetch"),
-  ];
-
   for (const streaming of [false, true]) {
-    it(`sends reasoning back, and an empty one on runtime notes (streaming: ${streaming})`, async () => {
-      const assistant = (await sentMessages(thinkingTurn(), streaming)).filter(
-        (m) => m.role === "assistant",
+    it(`leaves reasoning_content out of every assistant turn (streaming: ${streaming})`, async () => {
+      const sent = await sentMessages(
+        [
+          new HumanMessage("refund order 7"),
+          new AIMessage({
+            content: "",
+            tool_calls: [{ id: "call_1", name: "fetch", args: {} }],
+            additional_kwargs: { reasoning_content: "look the order up first" },
+          }),
+          new ToolMessage({ content: "order 7", tool_call_id: "call_1" }),
+        ],
+        streaming,
       );
-      expect(assistant.map((m) => m.reasoning_content)).toEqual(["look the order up first", ""]);
+      expect(sent.filter((m) => m.role === "assistant").some((m) => "reasoning_content" in m)).toBe(false);
     });
   }
-
-  it("leaves a request with no reasoning anywhere untouched", async () => {
-    const sent = await sentMessages(
-      [new HumanMessage("hi"), new AIMessage("hello"), new HumanMessage("again")],
-      false,
-    );
-    expect(sent.some((m) => "reasoning_content" in m)).toBe(false);
-  });
 });
 
 const FAKE_ENV: AgentEnv = {

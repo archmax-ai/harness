@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AIMessage } from "@langchain/core/messages";
 import {
+  modelIdOf,
   addSummaries,
   addUsage,
   computeCostUsd,
@@ -315,5 +316,14 @@ describe("addSummaries", () => {
       cacheCreationTokens: 2,
       costUsd: 0.003,
     });
+  });
+});
+
+describe("modelIdOf", () => {
+  it("reads the model id from whichever field the client exposes", () => {
+    expect(modelIdOf({ model: "gpt-5" })).toBe("gpt-5");
+    expect(modelIdOf({ modelName: "claude-3" })).toBe("claude-3");
+    expect(modelIdOf({ _defaultConfig: { model: "claude-4" } })).toBe("claude-4");
+    expect(modelIdOf({})).toBe("");
   });
 });

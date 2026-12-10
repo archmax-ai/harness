@@ -9,6 +9,38 @@ Newest first. Each section says what changed and links to the guide that describ
 as it is today; the guides themselves describe only the present. Every release also has
 [GitHub release notes](https://github.com/archmax-ai/harness/releases) listing its pull requests.
 
+## 2.7.0
+
+The model calls the Responses API, LangChain keeps its reasoning, and the endpoint does the
+caching. Upgrading from 2.6 is [three steps](#migrating-from-26).
+
+### Breaking changes
+
+- **The env-configured model calls the Responses API.** `createChatModel` builds a `ChatOpenAI` with
+  `useResponsesApi: true`. LangChain sends each model call's output, reasoning included, back on
+  the next call, so a reasoning model keeps its reasoning through tool calls, state changes and
+  parks, on every provider the endpoint serves. `ARCHMAX_API_MODE=chat` keeps chat completions,
+  where the reasoning is not kept. `ARCHMAX_REASONING_EFFORT` sets the effort; set with `chat`,
+  assembly warns once. See [model endpoint](/reference/configuration/#model-endpoint).
+- **No reasoning passback.** The 2.1.0 rewrite that copied `reasoning_content` back onto chat
+  completions requests is removed. The harness touches no provider's reasoning fields.
+- **No prompt caching in the harness.** `promptCache` on `createAgent`, `settings.prompt_cache` in
+  `workflow.yaml`, `ARCHMAX_PROMPT_CACHE` and `ARCHMAX_PROMPT_CACHE_TTL` are removed, with the cache
+  markers they placed. A `settings.prompt_cache` is now an unknown-key load error.
+  `machinePromptCacheSettingsSchema` and `MachinePromptCacheSettings` leave
+  `@archmax-ai/harness/spec`, and the `prompt-shaping` event carries only `withheld`. The system
+  message keeps its static block first, so a provider's own caching still serves it. Behind
+  LiteLLM, its `enable_anthropic_prompt_caching` caches Claude. See
+  [prompt caching](/guides/token-efficiency/#prompt-caching).
+
+### Migrating from 2.6
+
+1. **Delete the caching settings.** Remove `settings.prompt_cache` from every `workflow.yaml`, the
+   `promptCache` option from `createAgent`, and `ARCHMAX_PROMPT_CACHE*` from your environment.
+2. **Cache Claude at the endpoint.** Behind LiteLLM, set `enable_anthropic_prompt_caching: true`
+   under `litellm_settings` (see [Behind LiteLLM](/reference/configuration/#behind-litellm)).
+3. **On an endpoint without `/v1/responses`, set `ARCHMAX_API_MODE=chat`.**
+
 ## 2.6.0
 
 A workflow no longer declares its own context bound.

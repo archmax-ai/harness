@@ -52,7 +52,6 @@ export {
   workflowToolsConfigSchema,
   workflowSkillsConfigSchema,
   machineSettingsSchema,
-  machinePromptCacheSettingsSchema,
   workflowTestsConfigSchema,
   runtimeMetadataSchema,
   /** The loose slot for host metadata at the root and on a state. */
@@ -84,7 +83,6 @@ export type {
   WorkflowToolsConfig,
   WorkflowSkillsConfig,
   MachineSettings,
-  MachinePromptCacheSettings,
   WorkflowTestsConfig,
   RuntimeMetadata,
   TriggerDeclaration,
