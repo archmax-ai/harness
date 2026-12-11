@@ -36,7 +36,7 @@ is built under the hood):
 | `ARCHMAX_MAX_TOKENS` | no | Max output tokens |
 | `ARCHMAX_STREAMING` | no | Model response streaming (default `1`). Controls the granularity of `agent-text-delta` events: chunk-by-chunk when on, one whole-message delta per response when off. The events themselves always flow. Set `0` for OpenAI-compatible endpoints that misbehave under SSE. `invoke` results are identical either way. |
 | `ARCHMAX_API_MODE` | no | Which API the model calls: `responses` (default) or `chat`. On the Responses API LangChain sends each model call's reasoning back on the next one; on `chat` (chat completions) the reasoning is not kept. Any other value fails at load. |
-| `ARCHMAX_REASONING_EFFORT` | no | How hard a reasoning model thinks (`low`, `medium`, `high`), sent as the API's reasoning effort. Set with `ARCHMAX_API_MODE=chat`, assembly warns once that the reasoning is not kept between calls. |
+| `ARCHMAX_REASONING_EFFORT` | no | How hard a reasoning model thinks (`low`, `medium`, `high`), sent as the API's reasoning effort whatever the model is called. Set with `ARCHMAX_API_MODE=chat`, it also sends `ARCHMAX_MAX_TOKENS` as `max_completion_tokens`, which reasoning models require, and assembly warns once that the reasoning is not kept between calls. |
 
 
 ### Which model a turn runs on

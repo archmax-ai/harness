@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
-import { ChatOpenAI, ChatOpenAICompletions, type ChatOpenAIFields } from "@langchain/openai";
+import { ChatOpenAI, ChatOpenAICompletions } from "@langchain/openai";
 import dotenv from "dotenv";
 import { DEFAULT_PRICING_KEY, type ModelPricing, type PricingTable } from "./core/usage.js";
 
@@ -152,7 +152,9 @@ function optionalApiMode(): ApiMode | undefined {
   if (raw === undefined || raw.trim() === "") return undefined;
   const mode = raw.trim().toLowerCase();
   if ((API_MODES as readonly string[]).includes(mode)) return mode as ApiMode;
-  throw new Error(`Environment variable ${name} must be one of ${API_MODES.join(", ")}, got: ${raw}`);
+  throw new Error(
+    `Environment variable ${name} must be one of ${API_MODES.join(", ")}, got: ${raw}`,
+  );
 }
 
 function optionalString(suffix: string): string | undefined {
@@ -289,21 +291,50 @@ export function createChatModel(env: AgentEnv = loadEnv()): ChatOpenAI {
     // reports no tokens at all, and token/cost accounting would silently be zero.
     streamUsage: true,
     configuration: { baseURL: env.apiBaseUrl },
-    // Passed as is: the accepted levels differ per provider, and the endpoint refuses a bad one.
-    ...(env.reasoningEffort
-      ? { reasoning: { effort: env.reasoningEffort as NonNullable<ChatOpenAIFields["reasoning"]>["effort"] } }
-      : {}),
   };
-  if (env.apiMode !== "chat") return new ChatOpenAI({ ...fields, useResponsesApi: true });
+  // Passed as is, in the request body: LangChain's own `reasoning` field is sent only for
+  // model names it knows (`o*`, `gpt-5*`), so a proxy prefix or deployment name dropped it.
+  const effort = env.reasoningEffort;
+  if (env.apiMode !== "chat") {
+    return new ChatOpenAI({
+      ...fields,
+      useResponsesApi: true,
+      ...(effort ? { modelKwargs: { reasoning: { effort } } } : {}),
+    });
+  }
+  const chatFields = {
+    ...fields,
+    ...(effort ? { modelKwargs: { reasoning_effort: effort } } : {}),
+  };
+  const completions = withAssistantRoleDefault(new ChatOpenAICompletions(chatFields));
+  if (effort) withMaxCompletionTokens(completions);
   // The chat-completions sub-model is constructed here rather than left to
   // `ChatOpenAI` so the role normalization is part of the fields the wrapper
   // rebuilds itself from: `withConfig()` (which the agent loop uses) makes a new
   // wrapper out of exactly this object, and a sub-model patched afterwards would
   // be dropped by it.
   return new ChatOpenAI({
-    ...fields,
-    completions: withAssistantRoleDefault(new ChatOpenAICompletions(fields)),
+    ...chatFields,
+    completions,
   });
+}
+
+/**
+ * Send the token cap as `max_completion_tokens`, which reasoning models require
+ * (they refuse `max_tokens`). LangChain picks the key by model name (`o*`,
+ * `gpt-5*`), which a proxy prefix or deployment name defeats; a configured
+ * reasoning effort says the model reasons, whatever it is called.
+ */
+function withMaxCompletionTokens(completions: ChatOpenAICompletions): void {
+  const original = completions.invocationParams.bind(completions);
+  completions.invocationParams = (options) => {
+    const params = original(options);
+    if (params.max_tokens !== undefined && params.max_tokens !== null) {
+      params.max_completion_tokens = params.max_tokens;
+      delete params.max_tokens;
+    }
+    return params;
+  };
 }
 
 /**
