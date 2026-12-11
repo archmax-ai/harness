@@ -48,6 +48,7 @@ settings:
   memoryLimitBytes: 67108864       # sandbox memory
   maxPtcCalls: 200                 # tools.* calls per evaluation
   maxResultChars: 20000            # characters of an evaluation's result
+  wholeGraph: false                # true: every state in a cached workflow map, so the agent can plan
 tests:                             # the case suite
   maxConcurrency: 1                # only 1 is accepted
   caseTimeoutMs: 120000            # wall clock per case
@@ -76,7 +77,7 @@ skills:
 states:
   decide:                          # the key is the state's slug
     title: Decide the refund       # a label for people; no model reads it
-    summary: Record the decision and draft the email.   # a label for editors; no model reads it
+    summary: Record the decision and draft the email.   # a label for editors; the agent reads it only in the workflow map
     triggers:
       manual:                      # the entry the CLI, a host and a calling workflow use
         description: Decide one refund request.   # for callers; never shown to this session
@@ -190,7 +191,7 @@ together with every reference to it.
 | Key | On | What it does |
 | --- | --- | --- |
 | `type` | — | `agent` (the default), `human`, `grader` or `code`. |
-| `title`, `summary` | all | Labels for people and editors. No model reads them, so they cannot carry routing. |
+| `title`, `summary` | all | Labels for people and editors. No model reads them, except `summary` in the workflow map (`settings.wholeGraph`). Neither carries routing. |
 | `triggers` | all | Marks an entry state: [Triggers and signatures](#triggers-and-signatures). |
 | `instructions` | agent, human, grader | An agent state's behaviour, shown while it is active. Required on a human state (the decision to present) and on a grader (its criteria). |
 | `script` | code | Required on a code state and refused elsewhere: `scripts/<file>.js` or `.mjs`, no `..`, resolving to `workflows/<slug>/scripts/<file>`. |
@@ -234,6 +235,17 @@ The marker says what taking the transition leads to: a person decides next, a gr
 code state runs at once and may send the session straight back, or the session ends. A
 transition's `type`, other than `none`, is shown too. Nothing else of the target is
 disclosed: not its title, summary, instructions, script or transitions.
+
+**The workflow map (`settings.wholeGraph: true`).** Turn it on when the agent needs to plan
+ahead: a grader or a human review several states on, several paths to the same end. The cached
+prefix then lists every state in declaration order with its markers, its `summary`, its edges
+and its `on_error` route. Edges out of grader and code states show targets only. No `title` or
+`instructions` is shown. With the map on:
+
+- Write each `summary` as one line for the agent: what the state does.
+- A grader's `summary` is visible. Keep its criteria in `instructions`, never in `summary`.
+- The map adds no moves: `archmax_advance` still takes only an edge out of the active state, and
+  routing conditions still belong in the edge's `description`.
 
 So a transition needs a `description`, a non-empty string. It is all the agent learns
 about the transition. Write it for a reader standing in the source state:
@@ -645,7 +657,7 @@ A state's `instructions` and transitions are sent only while it is active.
 - Put rules that hold everywhere in the top-level `instructions`, once. Put everything
   else in the state that needs it: splitting a broad state into narrow ones costs nothing
   in the prefix.
-- `title` and `summary` cost nothing: no model reads them.
+- `title` and `summary` cost nothing: no model reads them, unless the workflow map is on.
 - `WORKFLOW.md` carries only what the spec cannot say.
 - Every model call states the current date and time in UTC, rounded down to ten minutes,
   so date arithmetic needs no authored "today".

@@ -96,8 +96,9 @@ Design the whole file set first, write each file once, then verify.
 Two rules authors get wrong:
 
 - **Never describe another state.** The agent sees the active state and its
-  transitions, nothing else of the graph. A routing condition written into the
-  target's `instructions` or `summary` never reaches the state that routes on it.
+  transitions, and with `settings.wholeGraph` a map of slugs and summaries, never
+  another state's `instructions`. A routing condition belongs in the edge's
+  `description`, not in the target.
 - **Shapes come from tools, not guesses.** Before naming a field of a tool's result
   or a trigger's payload (in `instructions`, a `${{…}}` guard or a script), ask the
   host for it: a platform embedding the harness typically offers describe tools and a

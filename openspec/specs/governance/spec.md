@@ -1338,10 +1338,20 @@ this run did not enter.
 
 A reply-only turn SHALL be disclosed no transitions at all, because it cannot move the session.
 
+A workflow that declares `settings.wholeGraph: true` SHALL additionally disclose the workflow map
+in the cacheable prefix (see the `runtime` requirement "The workflow map is rendered on request"):
+every state's slug, markers and `summary`, its edges and its `on_error` route. In such a workflow
+the agent may name any state, and the sentences above hold for every key the map does not render:
+no state's `title`, `instructions`, `model`, `script`, `budget` or `requires`, no grader's or code
+state's edge descriptions, and no trigger other than the run's own SHALL reach any model call of
+the session's agent. Disclosure grants no movement: `archmax_advance` SHALL still accept only an
+edge out of the active state, so a state named in the map is not a state the agent can move to
+from anywhere else.
+
 #### Scenario: Only the active state's edges are disclosed
 
-- **WHEN** a workflow declares states `triage`, `refund-review`, `escalate` and `closed`, and the
-  session is in `triage` with one transition to `refund-review`
+- **WHEN** a workflow without `settings.wholeGraph` declares states `triage`, `refund-review`,
+  `escalate` and `closed`, and the session is in `triage` with one transition to `refund-review`
 - **THEN** the model call names `refund-review` and its description, and the prompt contains
   neither `escalate` nor `closed` anywhere
 
@@ -1397,6 +1407,13 @@ A reply-only turn SHALL be disclosed no transitions at all, because it cannot mo
 
 - **WHEN** a session parked at a human state is handed a reply and spends its reply-only model call
 - **THEN** no transition is disclosed, because a reply-only turn cannot move the session
+
+#### Scenario: The map names a state the agent cannot move to
+
+- **WHEN** a workflow declares `settings: { wholeGraph: true }`, the session is in `triage` with one
+  transition to `refund-review`, and the agent calls `archmax_advance({ to: "closed" })`, a state
+  the map lists
+- **THEN** the call is refused as an edge `triage` does not have, and the session stays in `triage`
 
 ### Requirement: A script's tool calls are governed against the state it runs for
 

@@ -211,9 +211,9 @@ export const transitionTypeSchema = z.enum(["approve", "reject", "refine", "none
 });
 
 /**
- * The agent is disclosed the active state's edges and nothing else of the graph,
- * so an edge's `description` is the only thing it is told about the edge — no
- * attribute of the target state is disclosed — and at a human state it is also
+ * The agent is disclosed the active state's edges (and, with `settings.wholeGraph`,
+ * a map of slugs and summaries), so an edge's `description` is the only thing it
+ * is told about the edge — and at a human state it is also
  * the decision's button label. A non-string is a typo and refused here; an
  * absent or blank one is an **undescribed** edge, which {@link refineSpec}
  * accepts only where there is nothing to choose and no condition to say (see
@@ -780,6 +780,8 @@ export const machineSettingsSchema = z
     memoryLimitBytes: z.number().int().positive().optional(),
     maxPtcCalls: z.number().int().min(0).nullable().optional(),
     maxResultChars: z.number().int().positive().optional(),
+    /** Render the workflow map into the cacheable prefix (see `renderWorkflowPrompt`). */
+    wholeGraph: z.boolean().optional(),
   })
   .strict();
 

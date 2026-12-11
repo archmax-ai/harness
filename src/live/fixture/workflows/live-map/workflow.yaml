@@ -1,0 +1,42 @@
+title: Live check with the workflow map
+instructions: Answer only from what lookup_order returns.
+
+# The agent sees every state, so it can name `review` while it is still in `look-up`.
+settings:
+  wholeGraph: true
+
+states:
+  look-up:
+    triggers:
+      manual:
+    summary: Look up the first order.
+    tools:
+      allow: [lookup_order]
+    instructions: >-
+      Call lookup_order for order ORD-1, then advance to compare.
+    transitions:
+      - to: compare
+        description: ORD-1 has been looked up.
+
+  compare:
+    summary: Look up the second order and compare the two.
+    tools:
+      allow: [lookup_order]
+    instructions: >-
+      Call lookup_order for order ORD-2, then advance to review with a reason
+      that says which of the two orders is larger.
+    transitions:
+      - to: review
+        description: Both orders have been looked up and compared.
+
+  review:
+    type: human
+    summary: A person checks the comparison.
+    instructions: Check that the larger order was named correctly.
+    transitions:
+      - to: done
+        type: approve
+        description: The comparison is right.
+
+  done:
+    summary: The comparison is confirmed.

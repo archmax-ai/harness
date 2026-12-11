@@ -146,7 +146,8 @@ capability).
 
 Each state SHALL accept exactly: `type` (`agent`, the default, `human`, `grader` or `code`),
 `title` (non-empty string), `instructions`, `summary` (a one-line authoring and host label,
-rendered into no part of the prompt), `evidence` (list of paths),
+rendered into no part of the prompt unless the spec declares `settings.wholeGraph: true`, where
+the workflow map carries it), `evidence` (list of paths),
 `approvers` (list of strings, presented to a reviewer and otherwise uninterpreted),
 `triggers`, `script` (a code state's script path), `budget`, `model` (a non-empty model id the
 state's model calls run on — the agent's turns, or a grader's calls), `on_error` (a state slug),
@@ -178,10 +179,16 @@ terminal, `agent`, with the workflow-wide grant only.
 
 #### Scenario: A state's summary reaches no model call
 
-- **WHEN** two workflows differ only in that one declares `summary` on every state and the other
+- **WHEN** two workflows without `settings.wholeGraph` differ only in that one declares `summary` on every state and the other
   declares none
 - **THEN** every model call of both sees byte-identical prompt text, and the summaries survive on
   the parsed spec for hosts and authors to read
+
+#### Scenario: The workflow map carries each state's summary
+
+- **WHEN** a spec declares `settings: { wholeGraph: true }` and state `identify-case` declares
+  `summary: Route the request to exactly one path.`
+- **THEN** the workflow map's line for `identify-case` carries that summary verbatim
 
 #### Scenario: A state's governance blocks accept their own keys and no others
 
@@ -868,8 +875,9 @@ entries and the tools blocks"), and no `*` entry reaches the advance.
 
 `settings` SHALL accept `model` (a non-empty model id every state of this workflow runs on),
 `timeoutMs` (default 15000 ms for sandbox execution),
-`memoryLimitBytes`, `maxPtcCalls` (integer at least 0, or `null`) and `maxResultChars`, and no other
-key; omitted fields take the runtime default. `settings` SHALL NOT accept `prompt_cache`: prompt caching
+`memoryLimitBytes`, `maxPtcCalls` (integer at least 0, or `null`), `maxResultChars` and
+`wholeGraph` (boolean, default `false`: whether the prompt carries the workflow map, see the
+`runtime` capability), and no other key; omitted fields take the runtime default. `settings` SHALL NOT accept `prompt_cache`: prompt caching
 is configured on the endpoint, not in the spec. Summarisation is Deep Agents' own at its defaults:
 `settings` SHALL accept no key that configures it, and a `context` key SHALL fail loading as an
 unrecognized key. `tests` SHALL
@@ -897,6 +905,12 @@ no `extensions` block.
 - **THEN** `archmax validate` reports an unsupported contract naming `archmax-harness@3` as the
   supported set, and assembly fails closed; a spec with no `runtime` block resolves to
   `archmax-harness@3`
+
+#### Scenario: The workflow map is opt-in
+
+- **WHEN** a spec declares `settings: { wholeGraph: true }`
+- **THEN** it loads clean and the setting survives on the parsed spec, while `wholeGraph: "yes"`
+  is a load error naming `settings.wholeGraph`, and a spec without the key renders no map
 
 #### Scenario: No context bound is declared in settings
 

@@ -49,7 +49,8 @@ rendered from something the runtime enforces:
    workspace may override it with `.platform/system/GRAPH_STATE.md`. A plain agent has no
    platform layer, and a sub-workflow's child reads it without the step that names the session.
 4. Workspace zones, rendered from the resolved mount table.
-5. The workflow header: the spec's `title` and `instructions`, and **no state of the graph**.
+5. The workflow header: the spec's `title` and `instructions`, and **no state of the graph**
+   unless `settings.wholeGraph` adds the workflow map.
 6. `WORKFLOW.md`: the prose addendum, HTML comments stripped.
 7. Middleware tool guidance: the `write_todos` section from LangChain's todo middleware, and on a
    plain agent Deep Agents' skills section. Deep Agents 1.13 appends no guidance for its file tools.
@@ -107,20 +108,26 @@ byte-identical prefixes. What the agent is told about the graph is the active
 state's outgoing edges, in layer 8, so the per-call graph cost scales with that
 state's out-degree.
 
-That also closes a disclosure hole. A state the agent cannot advance to is a
-state it cannot name, so a prompt injection has no map of the workflow to steer
-with.
+That also leaves a prompt injection no map of the workflow to steer with.
+
+**The workflow map is the one opt-in exception.** A workflow that declares
+`settings: { wholeGraph: true }` adds every state to layer 5, so the agent can plan
+its route (see [the workflow map](/guides/workflow-machine/#the-workflow-map)). The
+map is a function of the spec, so the prefix is still the same on every call of a
+session and caches with it. A cold cache pays for the map once per session, and
+every other call pays the provider's cached rate. The map grows with the state
+count and with the length of each `summary` and edge description.
 
 ## One rendering
 
 There is **one** model-facing payload. The reductions below are unconditional.
-No option and no spec setting selects a different rendering, so a disclosure test
-has a single payload shape to pin.
+The only spec setting that changes the rendering is `settings.wholeGraph`, which adds
+the workflow map to layer 5 and changes nothing else.
 
 What the rendering does:
 
-- **The graph stays out of the static prompt.** The rendered header carries
-  the workflow's `title` and root `instructions`. A state's own `instructions`,
+- **The graph stays out of the static prompt** unless the workflow map is on.
+  The rendered header carries the workflow's `title` and root `instructions`. A state's own `instructions`,
   edges and markers arrive per turn while it is active. Each state's
   guidance is billed once, for the turns where it applies.
 - **`task` is withheld** in every state of every assembly, and nothing grants it.
@@ -157,6 +164,8 @@ stay out of the static section.
   out rather than writing "Proceed".
 - A state's `summary` and `title` stay out of every model call and cost nothing.
   They are labels for people and hosts, so write them for whoever opens the spec.
+  With the workflow map on, `summary` is the state's line in the cached prefix:
+  one short line, written for the agent.
 - Splitting one broad state into several narrow ones does not widen the prefix.
   The cost is what each state's own block carries while that state is active.
 - Keep prose non-derivable. Anything the spec already says is re-sent on every

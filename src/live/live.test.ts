@@ -5,7 +5,9 @@
  * setting, through `createAgent`'s own env-built model. A recording `fetch`
  * keeps every request and response: on the Responses API each later request
  * must carry every earlier reasoning item byte for byte, because a dropped item
- * is accepted silently. How to run it: `CONTRIBUTING.md`.
+ * is accepted silently. Once per model, the `live-map` fixture checks that the
+ * workflow map (`settings.wholeGraph`) lets the agent name a state two edges
+ * ahead before it moves. How to run it: `CONTRIBUTING.md`.
  */
 import { resolve } from "node:path";
 import { tool } from "@langchain/core/tools";
@@ -137,6 +139,42 @@ describe.skipIf(MODELS.length === 0)("live models", () => {
         );
       }
     }
+
+    // Once per model, in the first mode: the map is about what the model is told, not the transport.
+    it(
+      `${model}: plans its route from the workflow map`,
+      async () => {
+        vi.stubEnv("ARCHMAX_MODEL", model);
+        vi.stubEnv("ARCHMAX_API_MODE", MODES[0]!);
+        vi.stubEnv("ARCHMAX_REASONING_EFFORT", process.env.ARCHMAX_REASONING_EFFORT || "low");
+        const log: Exchange[] = [];
+        vi.stubGlobal("fetch", recordingFetch(log));
+        const events: WorkflowLifecycleEvent[] = [];
+        const agent = await createAgent({
+          workflow: "live-map",
+          tools: [lookupOrder],
+          onEvent: (event) => events.push(event),
+          workspace: { rootDir: FIXTURE, sessionStore: createMemorySessionStore() },
+        });
+
+        const turn = await agent.workflow!.send(`live-map-${Date.now()}`, {
+          message:
+            "Compare orders ORD-1 and ORD-2. Before your first tool call, list by slug every state " +
+            "this request will pass through, in order.",
+        });
+        expect(turn, turn.rejected ?? JSON.stringify(turn.exit)).toMatchObject({ kind: "parked", state: "review" });
+        // The map adds no moves: the path is the one the edges allow.
+        expect(turn.auditTrail.map((step) => step.to)).toEqual(["look-up", "compare", "review"]);
+        expect(log[0]?.body).toContain("## Workflow map");
+        // `review` is two states ahead: only the map can have told the agent about it from `look-up`.
+        const planned = events
+          .filter((event) => event.type === "agent-text" && event.state === "look-up" && !event.partial)
+          .map((event) => (event as Extract<WorkflowLifecycleEvent, { type: "agent-text" }>).text)
+          .join("\n");
+        expect(planned).toMatch(/review/);
+      },
+      TIMEOUT_MS,
+    );
 
     if (/claude/i.test(model)) {
       it(`${model}: a later call reads the cache`, (ctx) => {

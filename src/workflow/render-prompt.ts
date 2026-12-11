@@ -3,20 +3,25 @@
  * functions of the machine, so what the agent reads cannot drift from what the
  * runtime enforces.
  *
- * The graph is disclosed the way the tool surface is — only from where the agent
- * stands — which puts the two halves on opposite sides of the cache boundary:
+ * By default the graph is disclosed the way the tool surface is — only from
+ * where the agent stands — which puts the two halves on opposite sides of the
+ * cache boundary:
  *
  *  - {@link renderWorkflowPrompt} is the **cacheable** half: the workflow's
- *    `title` and root `instructions`, and no state of the graph. It is a
- *    function of the header alone, so the prefix does not grow with the state
- *    count. Authored `WORKFLOW.md` prose is appended after it by the caller.
+ *    `title` and root `instructions`, and no state of the graph, so the prefix
+ *    does not grow with the state count. A workflow that declares
+ *    `settings.wholeGraph: true` adds the workflow map here, so the agent can
+ *    plan its route; being a function of the spec, it stays byte-stable for the
+ *    session and caches with the prefix. Authored `WORKFLOW.md` prose is
+ *    appended after it by the caller.
  *  - {@link renderStateGraph} is the **volatile** half, re-rendered per model
  *    call for the state in force: its outgoing edges with their markers, and
  *    the run's trigger signature.
  *
- * No other state's slug, `title`, `summary`, `instructions`, budget or
- * transitions is rendered anywhere, and neither is a count of the states: a
- * state the agent cannot advance to is a state it cannot name. A state's
+ * Outside the map, no other state's slug, `title`, `summary`, `instructions`,
+ * budget or transitions is rendered anywhere. The map discloses no more than
+ * slugs, markers, summaries, edges and error routes: movement is still checked
+ * by the kernel, edge by edge, whatever the agent can name. A state's
  * `instructions` body is surfaced only for the active state, by the caller.
  */
 
@@ -39,16 +44,25 @@ import type { MachineTransition } from "../machine/types.js";
  * taking the edge**, not the state on the other side of it: nothing of the
  * target's own title, summary, instructions, script or transitions is rendered.
  */
-function renderTransition(machine: WorkflowMachine, edge: MachineTransition): string {
+function renderTransition(machine: WorkflowMachine, edge: MachineTransition, describe = true): string {
+  const notes: string[] = edge.type && edge.type !== "none" ? [edge.type] : [];
+  notes.push(...stateMarkers(machine, edge.to));
+  const head = `- to \`${edge.to}\`${parenthesize(notes)}`;
+  return !describe || isUndescribed(edge) ? head : `${head} — ${edge.description!.trim()}`;
+}
+
+/** The markers of a state that change what moving into it means. */
+function stateMarkers(machine: WorkflowMachine, state: string): string[] {
   const notes: string[] = [];
-  if (edge.type && edge.type !== "none") notes.push(edge.type);
-  if (machine.isHumanState(edge.to)) notes.push("human decision node");
-  if (machine.isGraderState(edge.to)) notes.push("grader");
-  if (machine.isCodeState(edge.to)) notes.push("code");
-  if (machine.isTerminal(edge.to)) notes.push("terminal");
-  const suffix = notes.length ? ` (${notes.join(", ")})` : "";
-  const head = `- to \`${edge.to}\`${suffix}`;
-  return isUndescribed(edge) ? head : `${head} — ${edge.description!.trim()}`;
+  if (machine.isHumanState(state)) notes.push("human decision node");
+  if (machine.isGraderState(state)) notes.push("grader");
+  if (machine.isCodeState(state)) notes.push("code");
+  if (machine.isTerminal(state)) notes.push("terminal");
+  return notes;
+}
+
+function parenthesize(notes: string[]): string {
+  return notes.length ? ` (${notes.join(", ")})` : "";
 }
 
 /** The lines of `state`'s outgoing edges, one per transition, as the graph section and a grader's task render them. */
@@ -182,7 +196,8 @@ export function renderStateGraph(
 }
 
 /**
- * The cacheable half: the workflow's `title` and its root `instructions`. No
+ * The cacheable half: the workflow's `title` and its root `instructions`, then
+ * the workflow map when `settings.wholeGraph` opts into it. Without the map no
  * state is named — see the module docstring for why, and
  * {@link renderStateGraph} for what the agent is told instead.
  */
@@ -194,6 +209,35 @@ export function renderWorkflowPrompt(machine: WorkflowMachine): string {
   // Standing instructions apply to every turn, so they belong in the static, cacheable prefix.
   if (spec.instructions?.trim()) {
     lines.push("", "## Instructions", "", spec.instructions.trim());
+  }
+  if (spec.settings?.wholeGraph) lines.push("", renderWorkflowMap(machine));
+  return lines.join("\n");
+}
+
+const WORKFLOW_MAP_PREAMBLE =
+  `Every state of this workflow, for planning. You move only along the transitions listed under ` +
+  `"Current state"; naming a state here does not make it reachable from where you are.`;
+
+/**
+ * Every state in declaration order: its slug, its own markers, its `summary`,
+ * its edges and its `on_error` route. A function of the spec alone, so it is
+ * byte-stable across the session and cached with the prefix. Edges out of a
+ * grader or a code state carry no description: those descriptions state the
+ * grading standard, which never reaches the agent it grades. Nothing else of a
+ * state — `title`, `instructions`, `model`, `script`, `budget`, `requires`,
+ * `metadata`, trigger ids — is rendered.
+ */
+function renderWorkflowMap(machine: WorkflowMachine): string {
+  const entries = new Set(machine.startStates().map((start) => start.state));
+  const lines = ["## Workflow map", "", WORKFLOW_MAP_PREAMBLE, ""];
+  for (const [slug, state] of Object.entries(machine.spec.states)) {
+    const notes = stateMarkers(machine, slug);
+    if (entries.has(slug)) notes.push("entry");
+    const summary = state?.summary?.trim();
+    lines.push(`- \`${slug}\`${parenthesize(notes)}${summary ? ` — ${summary}` : ""}`);
+    const describe = !machine.isAutomatedState(slug);
+    for (const edge of state?.transitions ?? []) lines.push(`  ${renderTransition(machine, edge, describe)}`);
+    if (state?.on_error) lines.push(`  - on error to \`${state.on_error}\``);
   }
   return lines.join("\n");
 }
