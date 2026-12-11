@@ -164,19 +164,63 @@ describe("createChatModel streaming", () => {
 
 describe("createChatModel API mode", () => {
   const base: AgentEnv = { apiBaseUrl: "https://example.test/v1", apiKey: "key", model: "model-x" };
-  type Built = { useResponsesApi: boolean; reasoning?: { effort?: string } };
+  type Params = {
+    reasoning?: { effort?: string };
+    reasoning_effort?: string;
+    max_tokens?: number;
+    max_completion_tokens?: number;
+  };
+  type Built = {
+    useResponsesApi: boolean;
+    responses: { invocationParams(o: object): Params };
+    completions: { invocationParams(o: object): Params };
+  };
 
   it("calls the Responses API by default, and chat completions on chat", () => {
     expect((createChatModel(base) as unknown as Built).useResponsesApi).toBe(true);
-    expect((createChatModel({ ...base, apiMode: "chat" }) as unknown as Built).useResponsesApi).toBe(false);
+    expect(
+      (createChatModel({ ...base, apiMode: "chat" }) as unknown as Built).useResponsesApi,
+    ).toBe(false);
   });
 
-  it("requests the configured reasoning effort in either mode", () => {
-    for (const apiMode of ["responses", "chat"] as const) {
-      const model = createChatModel({ ...base, apiMode, reasoningEffort: "high" }) as unknown as Built;
-      expect(model.reasoning).toEqual({ effort: "high" });
+  // Asserted on the request params: LangChain's `reasoning` field is dropped for a model name
+  // it does not know (a proxy prefix, a deployment name), which is what `model-x` stands for.
+  it("sends the configured reasoning effort in either mode, whatever the model name", () => {
+    for (const model of ["model-x", "openai/gpt-5", "gpt-5"]) {
+      const responses = createChatModel({
+        ...base,
+        model,
+        reasoningEffort: "high",
+      }) as unknown as Built;
+      expect(responses.responses.invocationParams({}).reasoning).toEqual({ effort: "high" });
+      const chat = createChatModel({
+        ...base,
+        model,
+        apiMode: "chat",
+        reasoningEffort: "high",
+      }) as unknown as Built;
+      expect(chat.completions.invocationParams({}).reasoning_effort).toBe("high");
     }
-    expect((createChatModel(base) as unknown as Built).reasoning).toBeUndefined();
+    const none = createChatModel(base) as unknown as Built;
+    expect(none.responses.invocationParams({}).reasoning).toBeUndefined();
+  });
+
+  it("caps a reasoning model on chat with max_completion_tokens, whatever the model name", () => {
+    for (const model of ["model-x", "openai/gpt-5", "gpt-5"]) {
+      const chat = createChatModel({
+        ...base,
+        model,
+        apiMode: "chat",
+        maxTokens: 500,
+        reasoningEffort: "high",
+      }) as unknown as Built;
+      const params = chat.completions.invocationParams({});
+      expect(params.max_completion_tokens).toBe(500);
+      expect(params.max_tokens).toBeUndefined();
+    }
+    // No effort configured: LangChain's own choice stands.
+    const plain = createChatModel({ ...base, apiMode: "chat", maxTokens: 500 }) as unknown as Built;
+    expect(plain.completions.invocationParams({}).max_tokens).toBe(500);
   });
 });
 
@@ -335,7 +379,9 @@ describe("createChatModel chat mode sends no reasoning back", () => {
         ],
         streaming,
       );
-      expect(sent.filter((m) => m.role === "assistant").some((m) => "reasoning_content" in m)).toBe(false);
+      expect(sent.filter((m) => m.role === "assistant").some((m) => "reasoning_content" in m)).toBe(
+        false,
+      );
     });
   }
 });
