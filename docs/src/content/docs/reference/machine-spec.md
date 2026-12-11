@@ -16,7 +16,7 @@ how a session moves through the machine, see
 | [`instructions`](#instructions-the-workflows-standing-instructions) | direction that holds for the whole session |
 | [`disabled`](#disabled-take-a-workflow-out-of-service) | `true` to start no new turns |
 | [`runtime`](#runtime) | the runtime contract the workflow is written against |
-| [`settings`](#settings-model-and-sandbox-limits) | the model and the sandbox limits |
+| [`settings`](#settings-model-and-sandbox-limits) | the model, the sandbox limits and the workflow map |
 | [`tests`](#tests) | configuration for the workflow's cases |
 | [`tools`](#toolsallow_always) | the workflow-wide tool grant (`allow_always`) and denial (`forbid_always`) |
 | [`skills`](#skillsallow_always--skillsforbid_always-root) | the skills every state enables, and the ones no state may |
@@ -94,7 +94,7 @@ states:
   identify-case:            # the state's SLUG — its identity (see Slugs and titles)
     title: "Identify case"  # display label; never a routing target
     instructions: "…"       # guidance, sent while this state is active
-    summary: "Route the request to exactly one path."  # label for people and hosts; not in the prompt
+    summary: "Route the request to exactly one path."  # label for people and hosts; in the prompt only in the workflow map
     triggers:               # makes this the entry state of each trigger id it names
       manual:
     skills:
@@ -126,7 +126,7 @@ states:
 | [`type`](#type) | who runs the state: `agent` (the default), `human`, `grader` or `code` |
 | [`title`](#slugs-and-titles) | a display label; never a routing target |
 | [`instructions`](#instructions-and-summary) | guidance sent while the state is active; a grader's criteria |
-| [`summary`](#instructions-and-summary) | a label for people and hosts; never in the prompt |
+| [`summary`](#instructions-and-summary) | a label for people and hosts; in the prompt only in the workflow map |
 | [`triggers`](#triggers) | the trigger ids this state is the entry state for |
 | [`transitions`](#transitions-the-only-part-of-the-graph-the-agent-sees) | the outgoing edges |
 | [`tools`](#toolsallow-closed-by-default-governance) | this state's tool grants (`allow`) and denials (`forbid`) |
@@ -198,7 +198,8 @@ A marker states the consequence of taking the edge:
 
 Nothing else of the target reaches the agent: not its `title`, `summary`,
 `instructions`, `script`, `model`, `budget` or transitions, and no state that no
-edge from here reaches. See
+edge from here reaches, unless the workflow turns on the
+[workflow map](/guides/workflow-machine/#the-workflow-map) with `settings.wholeGraph`. See
 [what the agent sees of the graph](/guides/workflow-machine/#what-the-agent-sees-of-the-graph).
 
 #### A lone edge between agent states
@@ -279,7 +280,10 @@ state with several transitions has no `instructions` to route by.
 
 `summary` is a label for authors and hosts: an editor's node caption, a line in a
 generated diagram. It stays out of the prompt (see
-[Token efficiency and cost](/guides/token-efficiency/)).
+[Token efficiency and cost](/guides/token-efficiency/)), unless the workflow declares
+`settings.wholeGraph: true`. Then it is the state's line in the
+[workflow map](/guides/workflow-machine/#the-workflow-map), so write it for the agent. A grader's
+`summary` is visible too: keep its criteria in `instructions`.
 
 ### Slugs and titles
 
@@ -1502,6 +1506,7 @@ settings:
 | --- | --- |
 | `model` | the model id every state runs on unless it names its own [`model`](#model); overrides `ARCHMAX_MODEL` for this workflow |
 | `timeoutMs`, `memoryLimitBytes`, `maxPtcCalls`, `maxResultChars` | the sandbox limits, which bound a code state's script too |
+| `wholeGraph` | `true` puts the [workflow map](/guides/workflow-machine/#the-workflow-map), every state with its markers, `summary`, edges and `on_error` route, in the cached prefix so the agent can plan its route. Default `false`: the agent sees only the active state's edges |
 
 `settings.model` is a model id, and that alone. The case judge keeps its own
 (`tests.judge.model`). Delegation bounds are not settings: they are the

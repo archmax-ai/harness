@@ -667,6 +667,11 @@ describe("document-level rules", () => {
     expect(issues[0]?.message).toContain('Unrecognized key: "context"');
   });
 
+  it("accepts settings.wholeGraph as a boolean only", () => {
+    expect(issuesFor({ ...MINIMAL, settings: { wholeGraph: true } })).toEqual([]);
+    expect(issuesFor({ ...MINIMAL, settings: { wholeGraph: "yes" } })[0]?.path).toBe("settings.wholeGraph");
+  });
+
   it("reports a malformed guard reference by its entry", () => {
     const issues = issuesFor({
       states: {

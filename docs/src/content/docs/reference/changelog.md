@@ -9,6 +9,20 @@ Newest first. Each section says what changed and links to the guide that describ
 as it is today; the guides themselves describe only the present. Every release also has
 [GitHub release notes](https://github.com/archmax-ai/harness/releases) listing its pull requests.
 
+## 2.8.0
+
+The agent can see the whole workflow, if the workflow asks for it.
+
+- **`settings.wholeGraph`.** `true` puts a workflow map into the cached prefix, after the
+  workflow's instructions. The map lists every state with its markers, its `summary`, its edges
+  and its `on_error` route, so the agent can plan its route. Edges out of a grader or a code state
+  show their targets only, and no state's `title` or `instructions` is rendered. `archmax_advance`
+  still takes only an edge out of the active state. The default is unchanged: without the setting,
+  the agent sees only the active state's edges. See
+  [the workflow map](/guides/workflow-machine/#the-workflow-map).
+- The platform prompt no longer says there is no map. It says the edges under "Current state"
+  are the only moves.
+
 ## 2.7.0
 
 The model calls the Responses API, LangChain keeps its reasoning, and the endpoint does the

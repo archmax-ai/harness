@@ -92,10 +92,44 @@ else about the target is rendered, so a grader's criteria and a code state's scr
 prompt.
 
 This keeps the cached prefix from growing with the graph (see
-[token efficiency and cost](/guides/token-efficiency/)). It also closes a disclosure hole: a state
-the agent cannot advance to is a state it cannot name, so a prompt injection has no map of the
-workflow to steer with. Every host-side surface still sees the whole graph: `archmax validate`, the
-CLI's state flow, the trail, events and the decision record all name states.
+[token efficiency and cost](/guides/token-efficiency/)), and leaves a prompt injection no map of
+the workflow to steer with. Every host-side surface still sees the whole graph: `archmax validate`,
+the CLI's state flow, the trail, events and the decision record all name states.
+
+#### The workflow map
+
+An agent that sees one state at a time cannot plan a route. It doesn't know that a grader waits two
+states ahead, or that the refund path goes through a human review. A workflow that declares
+`settings: { wholeGraph: true }` gives it a **workflow map** in the cached prefix, after the
+workflow's instructions:
+
+```text
+## Workflow map
+
+Every state of this workflow, for planning. You move only along the transitions listed under "Current state"; naming a state here does not make it reachable from where you are.
+
+- `enrich-order` (entry) — Add carrier and ETA to every order.
+  - to `review-enrichment` (grader) — Every order is enriched.
+  - on error to `escalate`
+- `review-enrichment` (grader)
+  - to `enrich-order`
+  - to `done` (terminal)
+- `escalate` (human decision node)
+  - to `done` (approve, terminal) — Close it.
+- `done` (terminal)
+```
+
+Every state is listed in declaration order, with its markers, its `summary`, its edges and its
+`on_error` route. With the map on, `summary` is the line the agent reads about a state, so write
+it for the agent. Edges out of a grader or a code state show their targets only: their
+descriptions state the grading standard, and the agent whose work is graded never reads it. No
+state's `title`, `instructions`, `model`, `script`, `budget` or `requires` is rendered, and no
+trigger id.
+
+The map adds no moves. `archmax_advance` still takes only an edge out of the active state, and the
+"Current state" block still lists those edges. The map is a function of the spec, so the prefix is
+the same on every model call of a session and caches with it. It does grow with the number of
+states. The map is off by default: leave it off to keep the per-state view.
 
 ### Slugs and titles
 
