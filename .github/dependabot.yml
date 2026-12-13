@@ -33,6 +33,14 @@ updates:
     directory: "/docs"
     multi-ecosystem-group: daily
     patterns: ["*"]
+    # Starlight moves with archmax-ai/starlight-theme, whose peer range names one
+    # Starlight minor (v0.1.1: ^0.42.0), so a new minor fails `npm ci` until the
+    # theme accepts it (#85). archmax-ai/automation holds it the same way.
+    ignore:
+      - dependency-name: "@astrojs/starlight"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
 
   - package-ecosystem: github-actions
     directory: "/"
