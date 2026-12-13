@@ -6,7 +6,7 @@
  */
 import { context } from "@opentelemetry/api";
 import { createMiddleware } from "langchain";
-import { modelIdOf } from "../workflow/prompt-cache.js";
+import { modelIdOf } from "../core/usage.js";
 import { sessionScopeFrom } from "../sessions/scope.js";
 import {
   thrownOutcomeOf,

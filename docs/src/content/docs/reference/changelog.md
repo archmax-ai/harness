@@ -9,6 +9,93 @@ Newest first. Each section says what changed and links to the guide that describ
 as it is today; the guides themselves describe only the present. Every release also has
 [GitHub release notes](https://github.com/archmax-ai/harness/releases) listing its pull requests.
 
+## 2.8.0
+
+The agent can see the whole workflow, if the workflow asks for it.
+
+- **`settings.wholeGraph`.** `true` puts a workflow map into the cached prefix, after the
+  workflow's instructions. The map lists every state with its markers, its `summary`, its edges
+  and its `on_error` route, so the agent can plan its route. Edges out of a grader or a code state
+  show their targets only, and no state's `title` or `instructions` is rendered. `archmax_advance`
+  still takes only an edge out of the active state. The default is unchanged: without the setting,
+  the agent sees only the active state's edges. See
+  [the workflow map](/guides/workflow-machine/#the-workflow-map).
+- The platform prompt no longer says there is no map. It says the edges under "Current state"
+  are the only moves.
+
+## 2.7.0
+
+The model calls the Responses API, LangChain keeps its reasoning, and the endpoint does the
+caching. Upgrading from 2.6 is [three steps](#migrating-from-26).
+
+### Breaking changes
+
+- **The env-configured model calls the Responses API.** `createChatModel` builds a `ChatOpenAI` with
+  `useResponsesApi: true`. LangChain sends each model call's output, reasoning included, back on
+  the next call, so a reasoning model keeps its reasoning through tool calls, state changes and
+  parks, on every provider the endpoint serves. `ARCHMAX_API_MODE=chat` keeps chat completions,
+  where the reasoning is not kept. `ARCHMAX_REASONING_EFFORT` sets the effort; set with `chat`,
+  assembly warns once. See [model endpoint](/reference/configuration/#model-endpoint).
+- **No reasoning passback.** The 2.1.0 rewrite that copied `reasoning_content` back onto chat
+  completions requests is removed. The harness touches no provider's reasoning fields.
+- **No prompt caching in the harness.** `promptCache` on `createAgent`, `settings.prompt_cache` in
+  `workflow.yaml`, `ARCHMAX_PROMPT_CACHE` and `ARCHMAX_PROMPT_CACHE_TTL` are removed, with the cache
+  markers they placed. A `settings.prompt_cache` is now an unknown-key load error.
+  `machinePromptCacheSettingsSchema` and `MachinePromptCacheSettings` leave
+  `@archmax-ai/harness/spec`, and the `prompt-shaping` event carries only `withheld`. The system
+  message keeps its static block first, so a provider's own caching still serves it. Behind
+  LiteLLM, its `enable_anthropic_prompt_caching` caches Claude. See
+  [prompt caching](/guides/token-efficiency/#prompt-caching).
+
+### Migrating from 2.6
+
+1. **Delete the caching settings.** Remove `settings.prompt_cache` from every `workflow.yaml`, the
+   `promptCache` option from `createAgent`, and `ARCHMAX_PROMPT_CACHE*` from your environment.
+2. **Cache Claude at the endpoint.** Behind LiteLLM, set `enable_anthropic_prompt_caching: true`
+   under `litellm_settings` (see [Behind LiteLLM](/reference/configuration/#behind-litellm)).
+3. **On an endpoint without `/v1/responses`, set `ARCHMAX_API_MODE=chat`.**
+
+## 2.6.0
+
+A workflow no longer declares its own context bound.
+
+- **`settings.context` is removed.** A workflow that declares it fails to load, naming the key.
+  Deep Agents summarises a session's older conversation at its own defaults, and the stored
+  conversation stays whole, so `SessionSummary.droppedMessages` is gone too, with
+  `machineContextSettingsSchema`, `MachineContextSettings` and `CONTEXT_LIMIT_MIN` on
+  `@archmax-ai/harness/spec`. A host whose sessions need to remember more than their conversation
+  keeps that in a store of its own. See [a long session](/guides/token-efficiency/#a-long-session).
+
+## 2.5.0
+
+For sessions that never end: events reach a working agent, and a workflow bounds its own context.
+
+- **`deliveries` on `createAgent`.** A host hands the runtime a `take(sessionId)` function, and a
+  running turn takes the session's pending deliveries before each model call of an agent state and
+  once more before it completes. Each is applied as a delivery into a park is, once, by the host's
+  `sequence`; the session reports the highest applied as `deliveredThrough`. The `delivered` event
+  gains `during` (`park` or `turn`) and `sequence`. See
+  [an event that arrives while the session is working](/guides/sessions/#an-event-that-arrives-while-the-session-is-working).
+- **`settings.context: { limit, keep }`.** A workflow declares, in tokens, when Deep Agents
+  summarises a session's older conversation and how much of the newest it keeps. Under a declared
+  bound the messages a summary covers also leave the stored conversation the next time the session
+  takes input, counted as `droppedMessages`. Without the key nothing changes. Removed in 2.6.0.
+- **`messageCheckpoints: "whole"` on `createAgent`.** Deep Agents 1.17 checkpoints messages as
+  deltas. A host that reads raw checkpoints, or keeps only a session's newest one, asks for every
+  checkpoint to carry the whole list. See
+  [`messageCheckpoints`](/reference/public-api/#messagecheckpoints-what-a-checkpoint-carries).
+- **Every model call of a turn is metered.** A call made around a state's own, whose answer is no
+  message of the session, used to go unreported: Deep Agents' summary of the older conversation
+  above all, which a context bound makes frequent. Each is now a `model-usage` event flagged
+  `auxiliary: true`, priced like any other and counted in the session's `usage`. A host that sums
+  the events needs no change. See
+  [which calls are reported](/guides/token-efficiency/#which-calls-are-reported).
+- **`parseWaitDuration` on `@archmax-ai/harness/spec`.** The grammar `archmax_wait` reads a
+  relative `until` in (`30m`, `2h`, `1d`), for a host that takes a span in the same spelling.
+- **An arrival's note stays small.** An `[event]` note carries a delivered value up to 400
+  characters and names a longer one with its length; the agent reads it with
+  `archmax_get_variables`. This also applies to a delivery into a park.
+
 ## 2.4.3
 
 A fix: Claude over an OpenAI-compatible endpoint caches the session's messages.

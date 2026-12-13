@@ -23,7 +23,7 @@ import {
   type TurnInput,
   type WorkflowSurface,
 } from "../agent.js";
-import { sessionMessages, type CompiledAgentGraph } from "../core/deepagents.js";
+import { sessionMessages, type CompiledAgentGraph, type MessageCheckpoints } from "../core/deepagents.js";
 import { consoleEventHandler, createWorkflowEventEmitter, type WorkflowEventHandler } from "../core/events.js";
 import type { MountSpec } from "../core/mounts.js";
 import type { SessionStore } from "../core/session-store.js";
@@ -75,12 +75,12 @@ import {
   reply,
   resume,
   settle,
+  type DeliverySource,
 } from "../sessions/resume.js";
 import { createSessionFiles, isPlainFileName } from "../core/attachments.js";
 import { turnAnchorOf } from "../core/messages.js";
 import { BackendCheckpointSaver } from "../workflow/checkpointer.js";
 import { DEFAULT_WORKFLOW, workflowPaths } from "../workflow/paths.js";
-import type { PromptCacheOptions } from "../workflow/prompt-cache.js";
 import { createPlainTurnRunner } from "../workflow/turn-runner.js";
 import { Telemetry } from "../core/telemetry.js";
 import { composeGoverned, renderSystemPrompt, sessionBinder, type AssemblyContext } from "./compose.js";
@@ -175,6 +175,17 @@ export interface CreateAgentParams {
    * and can be listed and resumed. Supply a `MemorySaver` for ephemeral runs.
    */
   checkpointer?: BaseCheckpointSaver;
+  /**
+   * How the session's messages are checkpointed. `"delta"` (the default) is Deep
+   * Agents' own: a checkpoint carries the messages only at a snapshot, and
+   * reading them replays the checkpoints before it. `"whole"` puts the whole
+   * list in every checkpoint, for a host that supplies a `checkpointer` whose
+   * store keeps only a session's newest checkpoint or that reads a checkpoint
+   * directly. One session is written under one of the two: a session written
+   * as deltas loses the messages after its last snapshot when it is continued
+   * under `"whole"`.
+   */
+  messageCheckpoints?: MessageCheckpoints;
   /** LangGraph store, passed through to the framework untouched. */
   store?: CreateDeepAgentParams["store"];
   /**
@@ -282,8 +293,17 @@ export interface CreateAgentParams {
    * console; when omitted, a default console subscriber renders them.
    */
   onEvent?: WorkflowEventHandler;
-  /** Provider prompt caching for the stable prompt prefix (on by default, 5-minute lifetime). */
-  promptCache?: PromptCacheOptions;
+  /**
+   * Where a running turn takes deliveries from: what arrived for a session while
+   * its agent was working. The runtime calls `take(sessionId)` before each model
+   * call of an agent state and once more when the turn is about to complete, and
+   * applies what it is handed as a delivery into a park is applied — locked
+   * variables, the trigger in force, an `[event]` note — each delivery once, by
+   * its `sequence` (see `deliveredThrough` on the outcome and the session
+   * summary). Governed sessions only; a child session takes none. The host owns
+   * what is pending: the runtime holds no queue and schedules nothing.
+   */
+  deliveries?: DeliverySource;
   /**
    * Token prices in USD per 1M tokens, keyed by model id (`default` applies to
    * any). Makes `costUsd` appear on usage events, in artifacts and in the CLI
@@ -393,7 +413,19 @@ export async function createAgent(params: CreateAgentParams = {}): Promise<Agent
   // what actually reads them: a caller supplying an explicit `model` never loads it.
   let cachedEnv: AgentEnv | undefined;
   const env = (): AgentEnv => (cachedEnv ??= loadEnv());
-  const model = params.model ?? (params.modelFactory ? params.modelFactory("agent", env) : createChatModel());
+  const model = params.model ?? (params.modelFactory ? params.modelFactory("agent", env) : createChatModel(env()));
+  if (params.model === undefined && !params.modelFactory) {
+    const { apiMode, reasoningEffort } = env();
+    if (apiMode === "chat" && reasoningEffort) {
+      emit({
+        type: "warning",
+        scope: "workflow",
+        message:
+          `ARCHMAX_REASONING_EFFORT is set, but ARCHMAX_API_MODE=chat sends no reasoning back: ` +
+          `the model's reasoning is not kept between model calls. Use the default Responses API to keep it.`,
+      });
+    }
+  }
   // The model a *state* runs on: a workflow may name an id at either position
   // (`settings.model`, a state's `model`), resolved through the same factory seam
   // as every other model and memoized per distinct id, so one model is built per

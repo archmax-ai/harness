@@ -9,7 +9,6 @@ import type { z } from "zod";
 import type {
   allowEntrySchema,
   forbidEntrySchema,
-  machinePromptCacheSettingsSchema,
   machineSettingsSchema,
   machineSpecSchema,
   machineStateSchema,
@@ -42,7 +41,7 @@ export type TransitionType = z.infer<typeof transitionTypeSchema>;
 
 /**
  * One outgoing edge of a state. The agent is disclosed the active state's edges
- * and nothing else of the graph, so `description` is what it routes on — write it
+ * (and, with `settings.wholeGraph`, a map of slugs and summaries), so `description` is what it routes on — write it
  * for a reader standing in the source state, which knows nothing of the target
  * ("Refunds over $50", never "go to refund-review"). At a human state it is also
  * the decision's button label. Only an agent state's single edge into another
@@ -156,11 +155,8 @@ export type WorkflowSkillsConfig = z.infer<typeof workflowSkillsConfigSchema>;
  */
 export type WorkflowMountsConfig = z.infer<typeof workflowMountsConfigSchema>;
 
-/** Workflow-declared provider prompt-cache settings. */
-export type MachinePromptCacheSettings = z.infer<typeof machinePromptCacheSettingsSchema>;
-
 /**
- * Sandbox and prompt-cache knobs declared at the spec root, plus `model`: the
+ * Sandbox knobs declared at the spec root, plus `model`: the
  * model id every state of this workflow runs on unless the state names its own.
  * An id only — the endpoint, credentials and sampling stay the assembly's
  * configuration — and it overrides `ARCHMAX_MODEL`, not a host's explicit `model`.
@@ -207,8 +203,6 @@ export interface HarnessSettings {
   memoryLimitBytes?: number;
   maxPtcCalls?: number | null;
   maxResultChars?: number;
-  /** Prompt-cache declaration, when present. */
-  promptCache?: { enabled?: boolean; ttl?: string };
 }
 
 /**

@@ -251,7 +251,10 @@ model to stop; the position SHALL be unchanged and no transition committed. `unt
 relative duration (`<integer><ms|s|m|h|d>`) or an ISO-8601 instant, normalized to an absolute
 `resumeAt` on the runtime's clock; an unparseable `until` SHALL reject the call naming the accepted
 forms without parking. `resumeAt` SHALL be a hint for whoever schedules: the runtime holds no timer
-and an earlier delivery resumes the park just the same.
+and an earlier delivery resumes the park just the same. The relative form SHALL be read by one
+function, exported as `parseWaitDuration` on `@archmax-ai/harness/spec`: it answers the span in
+milliseconds, and `undefined` for anything the form does not read, a zero span included, so a host
+reads a span in the same spelling.
 
 #### Scenario: Wait parks the current state
 
@@ -420,9 +423,11 @@ parked `awaiting_input` (`SessionNotAwaitingInputError`), a non-empty trigger id
 accepted. A delivery SHALL NOT select an edge: it clears `pendingInput`, records the delivered id as
 the current trigger (checkpoint and `trigger` variable), seeds the variables as locked host seeds
 replacing a locked value of the same name (`title` excepted: never locked, skipped with a warning
-when malformed), appends a `trigger` trail step, emits `delivered` and — when variables were seeded —
-`variables-set` and `title-set`, appends an `[event]` runtime note naming the trigger and its values,
-and continues the parked state. `entryState` SHALL NOT change. A non-blank `message` SHALL be
+when malformed), appends a `trigger` trail step, emits `delivered` with `during: "park"` and — when
+variables were seeded — `variables-set` and `title-set`, appends an `[event]` runtime note naming the
+trigger and its values, and continues the parked state. The note SHALL carry a delivered value whose
+JSON is at most 400 characters; a longer one SHALL be named with its length and
+`archmax_get_variables` in place of the value. `entryState` SHALL NOT change. A non-blank `message` SHALL be
 appended as the person's own human message directly after the note, in the same update as the
 arrival — emitting `park-message` inbound — so it can neither land on a session whose park is gone
 (the delivery is refused first) nor be separated from the arrival by a crash between two writes. A
@@ -442,6 +447,12 @@ only a payload with a message and no trigger is a reply.
 - **WHEN** the same session is delivered `{ trigger: { id: "email_reply" }, message: "It's ORD-1001." }`
 - **THEN** the transcript carries the `[event]` note and then a human message `It's ORD-1001.` that is
   not a runtime note, `park-message` inbound is emitted, and the resumed state answers it
+
+#### Scenario: A long value is named, not carried
+
+- **WHEN** a delivery carries `subject: "short"` and a `body` of 2,000 characters
+- **THEN** the `[event]` note carries `subject="short"`, names `body` with its length and
+  `archmax_get_variables`, and does not contain the body, which the session's variables hold in full
 
 ### Requirement: A delegated child's park parks the caller
 
@@ -625,13 +636,15 @@ the "Current state" block.
 
 The graph section SHALL be a pure, deterministic function of the spec, in two halves. The
 cacheable half is a `# Workflow: <title>` heading and the spec's `instructions` verbatim under
-`## Instructions` when declared; it names no state. The volatile half is rendered per model call
-for the active state only: the signature of the trigger the session was started by, then that
-state's transitions — each as the target's backticked slug, its markers (the edge `type`,
-`human decision node`, `grader`, `code`, `terminal`) and its `description` — or, for a terminal
-state, the statement that no transition leads out of it. No other state's slug, `title`,
-`summary`, `instructions`, budget or transitions SHALL be rendered, and transition lines SHALL name
-slugs, never titles.
+`## Instructions` when declared, then, only when the spec declares `settings.wholeGraph: true`, the
+workflow map (see "The workflow map is rendered on request"); without the map it names no state.
+The volatile half is rendered per model call for the active state only: the signature of the
+trigger the session was started by, then that state's transitions — each as the target's
+backticked slug, its markers (the edge `type`, `human decision node`, `grader`, `code`,
+`terminal`) and its `description` — or, for a terminal state, the statement that no transition
+leads out of it. Outside the workflow map, no other state's slug, `title`, `summary`,
+`instructions`, budget or transitions SHALL be rendered, and transition lines SHALL name slugs,
+never titles.
 
 A grader state's `instructions`, the standard it grades against, SHALL reach no prompt of the
 session's agent: the graph section renders no state's `instructions`, and an automated state makes
@@ -641,7 +654,8 @@ prompt section SHALL render any `metadata` block, at the root or on a state.
 #### Scenario: Only the active state's edges are rendered
 
 - **WHEN** the session is in `identify-case`, whose transitions lead to `orders-question` and
-  `refund-request`, and `refund-request` declares `title: Evaluate refund request`
+  `refund-request`, `refund-request` declares `title: Evaluate refund request`, and the spec does
+  not declare `settings.wholeGraph`
 - **THEN** the graph section lists `` `orders-question` `` and `` `refund-request` `` with their
   descriptions, and contains neither `refund-request`'s title nor any state `identify-case` has no
   edge to
@@ -652,7 +666,7 @@ prompt section SHALL render any `metadata` block, at the root or on a state.
   `review-enrichment`, whose `instructions` hold the enrichments' criteria
 - **THEN** the prompt rendered in `enrich-order` discloses the grading only as that transition
   line, `review-enrichment` by slug with the transition's `description`, and contains no part of
-  `review-enrichment`'s `instructions`, `model` or `budget`
+  `review-enrichment`'s `instructions`, `model` or `budget`, whether or not the workflow map is on
 
 #### Scenario: Metadata is never rendered
 
@@ -676,8 +690,7 @@ state enables none — the
 names (never values) of the variables set, and any enforced argument constraints. When the position
 is a terminal state other than the entry state and the turn arrived there in place, the block SHALL
 tell the model to call `archmax_reset` before answering a follow-up. The block SHALL never be part of
-the static prefix: it follows the static block's breakpoint, so a change to it leaves the tools and
-the static prefix cached, while the session's messages after it are written to the cache again.
+the static prefix: it is the system message's second block, after the static one.
 
 #### Scenario: Follow-up in a terminal state is redirected
 
@@ -696,79 +709,6 @@ the static prefix cached, while the session's messages after it are written to t
   `{ mount: shared, access: read }`
 - **THEN** the block in `review` names `shared/` read-only, while a state enabling it plainly
   names it read/write
-
-### Requirement: Prompt caching
-
-The middleware SHALL write the system message as content blocks — the static prefix, then the
-volatile block — through the request's `systemMessage`. The strategy SHALL follow the model: a native
-Anthropic model uses LangChain's Anthropic caching middleware; a Bedrock Converse Claude or Nova
-model uses LangChain's Bedrock caching middleware; a Claude model over an OpenAI-compatible endpoint
-gets `cache_control: { type: "ephemeral", ttl }` on the static block and none on the volatile block,
-and the same marker on two messages; any other model gets no marker and no `warning`, because the
-providers that serve it — OpenAI, Gemini and OpenAI-compatible proxies — cache a stable prefix
-automatically, which the byte-identical static block already serves. A call's strategy SHALL be
-that of the model in force for its state.
-
-On a Claude model over an OpenAI-compatible endpoint, the two marked messages SHALL be the request's
-last message and the human message that opened the turn: the last human message of the session's
-messages, found in the request by its id, and left out when the request does not carry it. On a
-turn's first call they are one message, marked once. Each marker SHALL go on the message's last
-non-empty text block or `image_url` block, and a message with neither SHALL stay unmarked. Every
-user and tool message SHALL be sent as content blocks, a string as one text block, marked or not.
-The markers SHALL be placed after the image reads add their messages and on the request only: the
-session's messages, its checkpoint and its events SHALL carry none, so a call carries at most three
-breakpoints. Precedence SHALL
-be the `promptCache` option, then `settings.prompt_cache`, then
-`ARCHMAX_PROMPT_CACHE`/`ARCHMAX_PROMPT_CACHE_TTL`, then the default (enabled, `5m`; `1h` accepted).
-The static block and the disclosed tool order SHALL be byte-identical across a session's model
-calls. Assembly SHALL emit one `prompt-shaping` event naming the cache strategy and the withheld
-built-in tools.
-
-For a `ChatAnthropic` and a `ChatBedrockConverse` model, `createDeepAgent` installs LangChain's
-caching middleware itself, whatever the configuration. With caching enabled, the runtime's
-same-named middleware SHALL replace Deep Agents', so the configured lifetime holds; with caching
-disabled, Deep Agents' remains, and the model SHALL still be cached with a five-minute lifetime. On a
-`ChatAnthropic` model, Deep Agents' own breakpoint middleware SHALL mark the last system block — the
-volatile block — on every call, enabled or not.
-
-#### Scenario: Claude over an OpenAI-compatible endpoint
-
-- **WHEN** the model id names Claude and the client is `ChatOpenAI`
-- **THEN** the static system block carries `cache_control` and the volatile block does not
-- **AND** the call's last message and the message that opened the turn carry it, and no other
-  message does
-
-#### Scenario: Each call reads what the call before it sent
-
-- **WHEN** a turn's second model call on Claude over an OpenAI-compatible endpoint follows a tool
-  result
-- **THEN** its messages up to the first call's last message are sent as the first call sent them,
-  apart from the markers, and the tool result, sent as a text block, carries the marker
-
-#### Scenario: The session keeps its messages unmarked
-
-- **WHEN** a session runs two turns of tool calls on Claude over an OpenAI-compatible endpoint
-- **THEN** no message of its transcript carries `cache_control`, and each tool result is kept as
-  the tool wrote it
-
-#### Scenario: A model with no marker mechanism is not warned about
-
-- **WHEN** the model is `ChatOpenAI` serving `gpt-5` with prompt caching enabled
-- **THEN** no system block and no message carries `cache_control`
-- **AND** assembly emits no `warning` about prompt caching
-- **AND** the `prompt-shaping` event names the `unsupported` strategy
-
-#### Scenario: Deep Agents marks a ChatAnthropic agent's volatile block
-
-- **WHEN** a governed agent runs on `ChatAnthropic` with `promptCache: { enabled: true, ttl: "1h" }`
-- **THEN** the static block is unmarked, the volatile block carries `{ type: "ephemeral" }`, and the
-  `cache_control` model setting carries `ttl: "1h"`
-
-#### Scenario: Turning caching off leaves Deep Agents' caching on
-
-- **WHEN** a governed agent runs on `ChatAnthropic` or `ChatBedrockConverse` with
-  `promptCache: { enabled: false }`
-- **THEN** the `cache_control` model setting is still `{ type: "ephemeral", ttl: "5m" }`
 
 ### Requirement: Typed lifecycle event stream
 
@@ -1231,3 +1171,148 @@ another state does not need it, and to lock one only when it is final.
   it set and the rest empty, with a note naming them
 - **AND** both say to set it once its final value is known, that moving to another state does not
   need it, and to lock it only when it is final
+
+### Requirement: The system message keeps a stable prefix
+
+The middleware SHALL write the system message as content blocks through the request's `systemMessage`: the static
+prefix, then the volatile block. The static block and the disclosed tool order SHALL be byte-identical across a
+session's model calls, so a provider or gateway that caches a stable prefix serves them from its cache. The runtime
+SHALL write no cache marker (`cache_control` or any other) on the system message or on any message, and SHALL send each
+message's content as the session keeps it, with one exception: a tool result whose content is text blocks only SHALL be
+sent as its text (the blocks' texts joined by newlines), on the request only, so no API converter sends it as a
+serialized block list. Assembly SHALL emit one `prompt-shaping` event naming the withheld built-in
+tools, and no cache strategy.
+
+#### Scenario: The static block is stable across calls
+
+- **WHEN** a session makes two model calls in different states
+- **THEN** both calls' static system blocks are byte-identical, and only the volatile block differs
+
+#### Scenario: No marker on any model
+
+- **WHEN** the model is `ChatOpenAI` serving a Claude model id through an OpenAI-compatible endpoint
+- **THEN** no system block and no message of the request carries `cache_control`
+- **AND** a tool result of text blocks only (`read_file`'s) is sent as its text, and the session keeps it as the tool
+  wrote it
+
+#### Scenario: The prompt-shaping event names no strategy
+
+- **WHEN** a governed agent is assembled
+- **THEN** its one `prompt-shaping` event carries the withheld built-in tools and no cache strategy
+
+### Requirement: A running turn takes the host's pending deliveries
+
+Where the assembly was given `deliveries: { take(sessionId) }`, the runtime SHALL call `take` with
+the session's id before each model call of an agent state, after the checks that end a raised
+session, serve a park and spend a reply-only turn, and once more where a turn is about to settle
+`completed` in an agent state, after a pending failure has routed and before the `returns` check. It
+SHALL NOT call `take` in a grader or code state, on a reply-only turn, for a child session, or while
+the last assistant message has tool calls still unanswered. `take` answers with the session's
+pending deliveries: each a delivery as `deliver` takes it plus `sequence`, a positive whole number of
+the host's own. The runtime SHALL apply the entries whose `sequence` is above the session's
+`deliveredThrough`, in ascending order of `sequence`, each through the function a delivery into a
+park is applied by: locked seeds, the delivered id as the current trigger, a `trigger` trail step,
+the `[event]` note (worded as an arrival while the agent was working in the state), the person's
+message, and a `delivered` event carrying `sequence` and `during: "turn"`. It SHALL touch no park
+record, no park count and no position, and SHALL record the highest `sequence` it reached as
+`deliveredThrough` in the same update. An entry at or below `deliveredThrough`, a second entry
+carrying a sequence already seen, and an entry without a positive whole `sequence` SHALL be skipped.
+An entry `deliver` would refuse (no trigger id, an unaddressable variable name) SHALL be reported as
+a `warning` event and counted as taken. A delivery applied where the turn was about to complete SHALL
+continue the turn with another model call; where only refused entries were taken the turn SHALL
+complete and keep the mark. A `take` that throws SHALL be reported as a `warning` event and read as
+empty. `deliveredThrough` SHALL be readable on `Outcome` and on `SessionSummary` once it is above
+zero. The runtime SHALL hold no queue of its own and schedule nothing. Without `deliveries`, nothing
+is taken and nothing else changes.
+
+#### Scenario: A delivery arrives between two model calls
+
+- **WHEN** a turn's first model call issues a tool call, and `take` then answers
+  `{ sequence: 1, trigger: { id: "email" }, variables: { subject: "mail 1" }, message: "Where is ORD-1?" }`
+- **THEN** the second model call reads an `[event]` note naming `email` and `subject`, then the human
+  message, `subject` and `trigger` are locked variables, `delivered` carries `sequence: 1` and
+  `during: "turn"`, and the outcome's `deliveredThrough` is `1`
+
+#### Scenario: Several are applied in the host's order
+
+- **WHEN** `take` answers three entries numbered 3, 1 and 2 before a model call
+- **THEN** three `[event]` notes and three `delivered` events follow in the order 1, 2, 3, a variable
+  they all carry holds the third's value, and `deliveredThrough` is `3`
+
+#### Scenario: A delivery handed over twice lands once
+
+- **WHEN** a session with `deliveredThrough: 1` is continued by a newly assembled agent, and `take`
+  answers the entries numbered 1 and 2
+- **THEN** only the second is applied
+
+#### Scenario: A delivery continues a turn that was about to complete
+
+- **WHEN** the model finishes with no tool call in an agent state and `take` then answers a new entry
+- **THEN** the turn makes one more model call that reads the arrival, one `Outcome` is returned, and
+  its `reply` holds what the agent said before and after
+
+#### Scenario: Automated states, reply-only turns and child sessions take none
+
+- **WHEN** a session runs through a code state and a grader state, a parked session is replied to,
+  or a state calls a sub-workflow
+- **THEN** `take` is called for none of the automated states, not for the reply-only turn, and never
+  with the child session's id
+
+#### Scenario: A host that fails to answer does not fail the turn
+
+- **WHEN** `take` throws
+- **THEN** a `warning` event names the failure and the turn completes as it would have
+
+### Requirement: The workflow map is rendered on request
+
+When the spec declares `settings.wholeGraph: true`, the cacheable half of the graph section SHALL
+carry a workflow map after the workflow's instructions. The map SHALL say that it is for planning
+and that the agent moves only along the transitions listed under "Current state". It SHALL list
+every state once, in the spec's declaration order, each as its backticked slug, followed by:
+
+- its own markers: `human decision node`, `grader` or `code` for its type, `entry` when a trigger
+  enters it, and `terminal` when it declares no transitions;
+- its `summary` verbatim, when declared;
+- one line per outgoing transition. Out of an agent or a human state, a transition line SHALL be
+  the line the "Current state" block renders for it: the target's slug, its markers and its
+  `description`. Out of a grader or a code state, a transition line SHALL carry the target's slug
+  and markers and no `description`, because those descriptions state the grading standard;
+- one line naming its `on_error` target, when declared.
+
+The map SHALL render no state's `title`, `instructions`, `model`, `script`, `budget`, `requires`,
+`locks`, `approvers`, `evidence` or `metadata`, and no trigger id or signature. It SHALL be a pure
+function of the spec, so the cacheable prefix stays byte-identical across a session's model calls,
+reply-only turns included. A sub-workflow child SHALL render the map by its own workflow's setting.
+
+#### Scenario: The map lists every state
+
+- **WHEN** a spec declares `settings: { wholeGraph: true }` and states `triage`, `refund-review`
+  (a human state), `escalate` and `closed`, and the session is in `triage`, which has one edge to
+  `refund-review`
+- **THEN** the cacheable prefix names all four states in declaration order with their markers,
+  and the "Current state" block still lists only `triage`'s edge to `refund-review`
+
+#### Scenario: A grader's edges carry no descriptions
+
+- **WHEN** the map is on and grader state `review-enrichment` declares transitions to
+  `enrich-order` with description "Some order lacks a carrier" and to `done` with description
+  "Every order has a carrier and an ETA"
+- **THEN** the map lists `` `enrich-order` `` and `` `done` `` (with its `terminal` marker) under
+  `review-enrichment`, and neither description nor any part of the grader's `instructions` appears
+  in any prompt of the session's agent
+
+#### Scenario: An on_error route is shown
+
+- **WHEN** the map is on and state `lookup` declares `on_error: escalate`
+- **THEN** the map's entry for `lookup` carries a line naming `escalate` as its error route
+
+#### Scenario: The map is stable across states
+
+- **WHEN** the map is on and a session makes model calls in two different states
+- **THEN** the cacheable prefix of both calls is byte-identical
+
+#### Scenario: Without the setting the prompt is unchanged
+
+- **WHEN** a spec omits `settings.wholeGraph` or declares it `false`
+- **THEN** every rendered prompt is byte-identical to the prompt rendered before the setting
+  existed

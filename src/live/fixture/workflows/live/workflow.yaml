@@ -1,0 +1,35 @@
+title: Live check
+instructions: Answer only from what lookup_order returns.
+
+states:
+  look-up:
+    triggers:
+      manual:
+    tools:
+      allow: [lookup_order]
+    instructions: >-
+      Call lookup_order for order ORD-1, then advance to compare.
+    transitions:
+      - to: compare
+        description: ORD-1 has been looked up.
+
+  compare:
+    tools:
+      allow: [lookup_order]
+    instructions: >-
+      Call lookup_order for order ORD-2, then advance to review with a reason
+      that says which of the two orders is larger.
+    transitions:
+      - to: review
+        description: Both orders have been looked up and compared.
+
+  review:
+    type: human
+    title: Check the comparison
+    instructions: Check that the larger order was named correctly.
+    transitions:
+      - to: done
+        type: approve
+        description: The comparison is right.
+
+  done: {}

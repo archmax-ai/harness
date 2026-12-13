@@ -128,9 +128,11 @@ Every model call a session's agent or grader makes is one span named `chat <mode
 the model exposes no id), kind `CLIENT`, under the span of the state it was made in and active
 while the call runs: an agent state's calls, a park's handoff message and a grader's calls alike.
 A plain agent's calls are under its turn. Calls Deep Agents makes on its own, which pass neither
-governance nor the plain agent's middleware, are not reported and are not in `model-usage` events
-either: its context summarisation, and a plain agent's subagents (see [turns](#turns)). Neither is
-a case's `judge`, which `archmax test` runs outside any session.
+governance nor the plain agent's middleware, are no span: its context summarisation, and a plain
+agent's subagents (see [turns](#turns)). A session's summarisation is still metered: it is a
+`model-usage` event flagged `auxiliary`, see
+[which calls are reported](/guides/token-efficiency/#which-calls-are-reported). Neither a span nor
+an event is a case's `judge`, which `archmax test` runs outside any session.
 
 | Attribute | Value |
 | --- | --- |

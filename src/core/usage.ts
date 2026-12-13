@@ -312,3 +312,16 @@ export function createUsageTracker(options: { onEvent?: WorkflowEventHandler } =
     },
   };
 }
+
+/** The provider's model id, however the client exposes it. */
+export function modelIdOf(model: unknown): string {
+  const candidate = model as {
+    model?: unknown;
+    modelName?: unknown;
+    _defaultConfig?: { model?: unknown };
+  };
+  for (const value of [candidate?.model, candidate?.modelName, candidate?._defaultConfig?.model]) {
+    if (typeof value === "string" && value.trim()) return value;
+  }
+  return "";
+}

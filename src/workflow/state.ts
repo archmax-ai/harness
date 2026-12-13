@@ -276,6 +276,12 @@ const workflowStateFields = {
    * folded by `max`, so a hook's echo and sibling calls' writes agree.
    */
   dispatchCount: z.number().optional(),
+  /**
+   * The highest sequence of the deliveries taken while a turn ran. A delivery
+   * numbered at or below it has been applied and is skipped, so one a host hands
+   * over twice — a worker lost between the apply and its report — lands once.
+   */
+  deliveredThrough: z.number().optional(),
   parkPhase: parkPhaseSchema.nullable().optional(),
   /**
    * This model call is a reply-only turn: one text reply, every tool call refused. Set by both

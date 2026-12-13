@@ -132,6 +132,66 @@ describe("renderWorkflowPrompt — the cacheable half", () => {
   });
 });
 
+describe("renderWorkflowPrompt — the workflow map (settings.wholeGraph)", () => {
+  const MAPPED: MachineSpec = {
+    title: "Enrich",
+    settings: { wholeGraph: true },
+    states: {
+      "enrich-order": {
+        triggers: { manual: null },
+        title: "Enrich the order",
+        summary: "Add carrier and ETA to every order.",
+        instructions: "Look up each order.",
+        on_error: "escalate",
+        transitions: [{ to: "review-enrichment", description: "Every order is enriched." }],
+      },
+      "review-enrichment": {
+        type: "grader",
+        instructions: "Pass only when every order has a carrier and an ETA.",
+        transitions: [
+          { to: "enrich-order", description: "Some order lacks a carrier." },
+          { to: "done", description: "Every order has a carrier and an ETA." },
+        ],
+      },
+      escalate: { type: "human", instructions: "Decide.", transitions: [{ to: "done", type: "approve", description: "Close it." }] },
+      done: {},
+    },
+  };
+
+  it("lists every state with its markers, summary, edges and error route", () => {
+    expect(render(MAPPED)).toBe(
+      [
+        "# Workflow: Enrich",
+        "",
+        "## Workflow map",
+        "",
+        'Every state of this workflow, for planning. You move only along the transitions listed under "Current state"; naming a state here does not make it reachable from where you are.',
+        "",
+        "- `enrich-order` (entry) — Add carrier and ETA to every order.",
+        "  - to `review-enrichment` (grader) — Every order is enriched.",
+        "  - on error to `escalate`",
+        "- `review-enrichment` (grader)",
+        "  - to `enrich-order`",
+        "  - to `done` (terminal)",
+        "- `escalate` (human decision node)",
+        "  - to `done` (approve, terminal) — Close it.",
+        "- `done` (terminal)",
+      ].join("\n"),
+    );
+  });
+
+  it("carries no grading standard, title or state instructions", () => {
+    const text = render(MAPPED);
+    for (const absent of ["Some order lacks", "has a carrier and an ETA", "Enrich the order", "Look up each order", "Decide."]) {
+      expect(text).not.toContain(absent);
+    }
+  });
+
+  it("renders as before when the setting is false", () => {
+    expect(render({ ...SPEC, settings: { wholeGraph: false } })).toBe(render(SPEC));
+  });
+});
+
 describe("renderStateGraph — the volatile half", () => {
   it("is deterministic (same spec and state, byte-identical output)", () => {
     expect(graph(SPEC, "identify-case")).toBe(graph(SPEC, "identify-case"));

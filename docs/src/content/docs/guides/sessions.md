@@ -103,7 +103,8 @@ parked exactly as it was:
 ### Runtime notes
 
 The arrival is written into the transcript as an `[event]` **runtime note**, so the resumed turn
-sees what happened. A runtime note is how the runtime tells a session something in a channel the
+sees what happened. The note carries each delivered value up to 400 characters. A longer one is
+named with its length, and the agent reads it with `archmax_get_variables`. A runtime note is how the runtime tells a session something in a channel the
 model reads as machine output, never as a person's message. The kinds are `[decision]`, `[event]`,
 `[error]`, `[grader]`, `[code]` and `[sub-workflow: <slug>]`. A reply to a session parked at a human
 state is the one message a person actually sends, and it stays an ordinary human message.
@@ -124,6 +125,51 @@ for (const message of session.messages) {
   }
 }
 ```
+
+## An event that arrives while the session is working
+
+`deliver` needs a parked session. A session whose turn is under way has one writer, so an event
+that arrives then cannot be delivered, and without anything else a host waits for the turn to
+end. A host that wants the working agent to read the event during the turn gives the runtime a
+place to take it from:
+
+```ts
+const agent = await createAgent({
+  workflow: "inbox",
+  deliveries: {
+    // Everything the host still holds for this session, every time it is asked.
+    take: (sessionId) => queue.pending(sessionId),
+  },
+});
+```
+
+A pending delivery is a delivery as `deliver` takes it, with a number of the host's own:
+
+```ts
+{ sequence: 7, trigger: { id: "email" }, variables: { subject: "Re: ORD-1001" }, message: "Any news?" }
+```
+
+The runtime calls `take` before each model call of an agent state, and once more when the turn is
+about to complete. What it is handed is applied the way a delivery into a park is: the variables
+locked, the trigger in force, an `[event]` note the model reads on its next call, the person's
+message after it. A delivery taken as the turn was about to complete continues that turn, so the
+agent answers it before the turn ends and the host gets one `Outcome`.
+
+- **Each number is applied once.** The session records the highest `sequence` it has applied, as
+  `deliveredThrough` on the `Outcome` and the `SessionSummary`, and skips anything at or below it.
+  So a host hands over everything it still holds, and removes a delivery once a `delivered` event
+  names its `sequence` or `deliveredThrough` has passed it. Numbers rise within a session and are
+  not reused. A worker lost between applying a delivery and reporting it costs nothing: the next
+  one hands it over again and it is skipped.
+- **The host owns what is pending.** The runtime keeps no queue and schedules nothing. A `take`
+  that throws is reported as a `warning` event and read as empty, and the turn goes on.
+- **A delivery `deliver` would refuse** (no trigger id, an unaddressable variable name) is
+  reported as a `warning` and counted as taken, since it would be refused the same way each time.
+- **Where nothing is taken.** A grader state and a code state take none. Neither does a reply-only
+  turn at a human state, nor a child session: its caller takes them at its own next model call. A
+  session that parks while something is pending is resumed by its host with `deliver`.
+- **One turn, one limit.** Deliveries taken during a turn share its recursion limit, so hand a
+  turn a bounded number at a time.
 
 ## Waiting for a time, not a reply
 

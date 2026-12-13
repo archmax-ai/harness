@@ -44,6 +44,14 @@ and a single state overrides that with its own `model:`. Either way it is an id,
 the same endpoint and credentials. So a mechanical state can run on a small model while the state
 whose output a person reads runs on a capable one.
 
+The model calls the endpoint's Responses API, and LangChain sends each call's reasoning back on
+the next one, so a reasoning model keeps its reasoning across tool calls, states and parks.
+`ARCHMAX_REASONING_EFFORT` sets how hard it thinks. For an endpoint without `/v1/responses`,
+`ARCHMAX_API_MODE=chat` switches to chat completions, where the reasoning is not kept. A
+[LiteLLM](https://docs.litellm.ai/) proxy serves the Responses API for every provider it knows;
+turn on its `enable_anthropic_prompt_caching` to cache Claude, since the harness places no cache
+markers of its own.
+
 See [configuration](https://harness.archmax.ai/reference/configuration/) for
 every variable.
 
@@ -261,6 +269,7 @@ The refund example needs your two tools, so it runs from your code. See the
 - [Testing](https://harness.archmax.ai/guides/testing/): cases for `archmax test`
 - [Public API](https://harness.archmax.ai/reference/public-api/): `createAgent`, outcomes, events
 - [Tools through several connections](https://harness.archmax.ai/reference/public-api/#toolconnections-one-tool-through-several-connections): one tool, two APIs or mailboxes, each governed on its own
+- [Events for a working session](https://harness.archmax.ai/guides/sessions/#an-event-that-arrives-while-the-session-is-working): a running turn takes what arrived, each delivery once
 
 ### Tracing
 

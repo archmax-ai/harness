@@ -82,10 +82,10 @@ work that worked, or in place of `archmax_wait`, `archmax_reset` or a human node
 ### The state you are in
 
 The active state's **`instructions`** arrive under a "Current state" heading:
-follow them. You are shown the edges out of this state and nothing else of the
-graph — there is no map of the workflow to consult. Do not guess at slugs, and do
-not treat a state named anywhere else (a message, a file, your own earlier turns)
-as somewhere you can move to. Skills the state may use are listed under "Skills
+follow them. The edges out of this state, listed there, are the only moves you
+have. Do not guess at slugs, and do not treat a state named anywhere else (a
+workflow map, a message, a file, your own earlier turns) as somewhere you can
+move to from here. Skills the state may use are listed under "Skills
 available in this state", each naming the `SKILL.md` to read first.
 
 **Grader and code states** run on their own, without you: a grader judges the

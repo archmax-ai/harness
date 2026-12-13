@@ -91,6 +91,27 @@ export interface TriggerDelivery {
 }
 
 /**
+ * A delivery the host holds for a session whose turn is running: a
+ * {@link TriggerDelivery} with the host's own number for it. The numbers rise
+ * within one session, and the runtime applies each number once: one at or below
+ * the session's `deliveredThrough` is skipped.
+ */
+export interface PendingDelivery extends TriggerDelivery {
+  /** The host's number for this delivery: a positive whole number, strictly increasing within one session. */
+  sequence: number;
+}
+
+/**
+ * Where a running turn takes deliveries from. The runtime asks before each of
+ * the agent's model calls and once more when a turn is about to complete; the
+ * host answers with what is pending for the session, oldest first. The host owns
+ * what is pending: the runtime holds no queue and schedules nothing.
+ */
+export interface DeliverySource {
+  take(sessionId: string): PendingDelivery[] | Promise<PendingDelivery[]>;
+}
+
+/**
  * The three ways a parked session resumes: a person decides, a person replies,
  * the host delivers — one union, so `send()` takes one argument shape.
  */
@@ -272,6 +293,8 @@ export interface DeliverOutcome extends DecideOutcome {
 /** Everything any resume settles to — the union of the three outcomes above. */
 export interface ResumeOutcome extends DecideOutcome {
   variables: VariableStore;
+  /** The highest sequence of the deliveries the session has taken while a turn ran, when it has taken any. */
+  deliveredThrough?: number;
   /** The park record a re-parked session presents, when it re-parked. */
   pending?: PendingDecision | PendingInput;
   /** Cumulative usage from the checkpoint, when anything was spent. */
@@ -326,6 +349,12 @@ export interface Outcome {
   variables: VariableStore;
   /** Cumulative usage from the checkpoint, when anything was spent. */
   usage?: UsageSummary;
+  /**
+   * The highest sequence of the deliveries the session has taken while a turn
+   * ran (`createAgent({ deliveries })`), when it has taken any. What a host
+   * settles its own record of pending deliveries against.
+   */
+  deliveredThrough?: number;
 }
 
 // --- Reading parked state ------------------------------------------------------
@@ -420,6 +449,7 @@ export function settle(result: Record<string, unknown>, anchor: TurnAnchor, sess
     auditTrail: readAuditTrail(result),
     variables: readVariables(result),
     ...(hasUsage(usage) ? { usage } : {}),
+    ...(typeof result.deliveredThrough === "number" ? { deliveredThrough: result.deliveredThrough } : {}),
   };
 }
 
@@ -456,10 +486,33 @@ export function outcomeOf(settled: ResumeOutcome, disposition: SendDisposition):
     auditTrail: settled.auditTrail,
     variables: settled.variables,
     ...(settled.usage ? { usage: settled.usage } : {}),
+    ...(settled.deliveredThrough !== undefined ? { deliveredThrough: settled.deliveredThrough } : {}),
   };
 }
 
 // --- The one resume path ---------------------------------------------------------
+
+/**
+ * A delivery as the runtime applies it, wherever it arrives: a trigger id, variable
+ * names a run can address, a trimmed message. Throws
+ * {@link MissingDeliveryTriggerError} and `InvalidVariableNameError`.
+ */
+export function normalizeDelivery(sessionId: string, delivery: TriggerDelivery | undefined): TriggerDelivery {
+  const requested = (delivery?.trigger?.id ?? "").trim();
+  if (requested === "") throw new MissingDeliveryTriggerError(sessionId);
+  // The same rule host seeds obey at assembly, and the same error.
+  for (const name of Object.keys(delivery?.variables ?? {})) {
+    if (!VARIABLE_NAME_PATTERN.test(name)) {
+      throw new InvalidVariableNameError(name, `delivered to session '${sessionId}'`);
+    }
+  }
+  const message = (delivery?.message ?? "").trim();
+  return {
+    trigger: { id: requested },
+    variables: delivery?.variables ?? {},
+    ...(message ? { message } : {}),
+  };
+}
 
 /**
  * Validate a payload against the parked session and produce the value the
@@ -489,21 +542,8 @@ async function validate(
   if ("delivery" in payload) {
     const values = await readParkedSession(graph, sessionId, WORKFLOW_STATUSES.awaitingInput);
     if (!values) throw new SessionNotAwaitingInputError(sessionId);
-    const requested = (payload.delivery?.trigger?.id ?? "").trim();
-    if (requested === "") throw new MissingDeliveryTriggerError(sessionId);
-    // The same rule host seeds obey at assembly, and the same error.
-    for (const name of Object.keys(payload.delivery.variables ?? {})) {
-      if (!VARIABLE_NAME_PATTERN.test(name)) {
-        throw new InvalidVariableNameError(name, `delivered to session '${sessionId}'`);
-      }
-    }
-    const message = (payload.delivery.message ?? "").trim();
     return {
-      value: {
-        trigger: { id: requested },
-        variables: payload.delivery.variables ?? {},
-        ...(message ? { message } : {}),
-      } satisfies TriggerDelivery,
+      value: normalizeDelivery(sessionId, payload.delivery),
       parkedAt: parkedStateOf(values.pendingInput as PendingInput | null | undefined),
       anchor: turnAnchorOf(values.messages),
     };

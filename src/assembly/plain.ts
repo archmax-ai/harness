@@ -4,7 +4,8 @@
  */
 import { createDeepAgent } from "deepagents";
 import { createFileOperationTools } from "../core/file-operations.js";
-import { asCompiledAgentGraph, type CompiledAgentGraph } from "../core/deepagents.js";
+import { z } from "zod";
+import { asCompiledAgentGraph, wholeMessagesField, type CompiledAgentGraph } from "../core/deepagents.js";
 import { TOOL_MOCK_MIDDLEWARE_NAME } from "../core/tool-mocks.js";
 import { withoutDeletion } from "../core/workspace-router.js";
 import { createTelemetryMiddleware } from "./telemetry-middleware.js";
@@ -52,6 +53,10 @@ export function composePlain(
     tools: [...createFileOperationTools(ctx), ...(ctx.params.tools ?? [])],
     middleware,
     systemPrompt: { prefix: systemPrompt, base: null },
+    // Whole checkpoints where the host asked for them; Deep Agents' delta channel otherwise.
+    ...(ctx.params.messageCheckpoints === "whole"
+      ? { stateSchema: z.object({ messages: wholeMessagesField() }) }
+      : {}),
     checkpointer: ctx.checkpointer,
     ...frameworkPassthrough(ctx.params),
   });

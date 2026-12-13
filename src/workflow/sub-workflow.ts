@@ -17,6 +17,7 @@ import type { Callbacks } from "@langchain/core/callbacks/manager";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { AsyncLocalStorageProviderSingleton } from "@langchain/core/singletons";
 import { humanNote, lastAgentText } from "../core/messages.js";
+import { USAGE_METER_NAME } from "../core/usage-meter.js";
 import {
   createWorkflowEventEmitter,
   withEventContext,
@@ -367,38 +368,41 @@ function createSemaphore(limit: number) {
 }
 
 /**
- * The handlers LangGraph attaches to a run for its `messages` and `tools`
- * stream modes. Each writes into the stream of the run that attached it.
+ * The handlers a run attaches for itself, which a child's own run attaches
+ * again: LangGraph's for its `messages` and `tools` stream modes, each writing
+ * into the stream of the run that attached it, and the runtime's usage meter.
  */
-const STREAM_HANDLER_NAMES: ReadonlySet<string> = new Set([
+const OWN_RUN_HANDLER_NAMES: ReadonlySet<string> = new Set([
   "StreamMessagesHandler",
   "StreamProtocolMessagesHandler",
   "StreamToolsHandler",
+  USAGE_METER_NAME,
 ]);
 
-const isStreamHandler = (handler: unknown): boolean =>
-  STREAM_HANDLER_NAMES.has(String((handler as { name?: unknown } | null)?.name ?? ""));
+const isOwnRunHandler = (handler: unknown): boolean =>
+  OWN_RUN_HANDLER_NAMES.has(String((handler as { name?: unknown } | null)?.name ?? ""));
 
 /**
  * The callbacks a child is invoked with: everything its caller's run hands down,
- * minus the caller's stream handlers, or `undefined` when the caller hands
- * nothing down.
+ * minus the handlers the caller's run attached for itself, or `undefined` when
+ * the caller hands nothing down.
  *
  * A child runs inside its caller's tool call, so it inherits the caller's
  * callbacks through LangChain's ambient config, the handler of the caller's
  * own stream among them. That handler would report every token the child's
- * model produces as the caller's text, with the caller's state and no dispatch.
- * The child's own turn runner streams the child's text, tagged with the
- * dispatch. A host's tracer and the run tree are kept.
+ * model produces as the caller's text, with the caller's state and no dispatch,
+ * and the caller's meter would read the child's calls a second time. The
+ * child's own turn runner streams the child's text, tagged with the dispatch,
+ * and meters the child's calls. A host's tracer and the run tree are kept.
  */
 function callbacksForChild(): Callbacks | undefined {
   const inherited = (AsyncLocalStorageProviderSingleton.getRunnableConfig() as RunnableConfig | undefined)
     ?.callbacks;
   if (inherited === undefined) return undefined;
-  if (Array.isArray(inherited)) return inherited.filter((handler) => !isStreamHandler(handler));
+  if (Array.isArray(inherited)) return inherited.filter((handler) => !isOwnRunHandler(handler));
   const manager = inherited.copy();
   for (const handler of [...manager.handlers, ...manager.inheritableHandlers]) {
-    if (isStreamHandler(handler)) manager.removeHandler(handler as BaseCallbackHandler);
+    if (isOwnRunHandler(handler)) manager.removeHandler(handler as BaseCallbackHandler);
   }
   return manager;
 }

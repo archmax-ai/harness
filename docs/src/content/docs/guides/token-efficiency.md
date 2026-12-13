@@ -49,7 +49,8 @@ rendered from something the runtime enforces:
    workspace may override it with `.platform/system/GRAPH_STATE.md`. A plain agent has no
    platform layer, and a sub-workflow's child reads it without the step that names the session.
 4. Workspace zones, rendered from the resolved mount table.
-5. The workflow header: the spec's `title` and `instructions`, and **no state of the graph**.
+5. The workflow header: the spec's `title` and `instructions`, and **no state of the graph**
+   unless `settings.wholeGraph` adds the workflow map.
 6. `WORKFLOW.md`: the prose addendum, HTML comments stripped.
 7. Middleware tool guidance: the `write_todos` section from LangChain's todo middleware, and on a
    plain agent Deep Agents' skills section. Deep Agents 1.13 appends no guidance for its file tools.
@@ -61,8 +62,8 @@ rendered from something the runtime enforces:
 Layers 1-6 are handed to Deep Agents as `{ prefix, base: null }`. Its own base
 prompt ("You are a Deep Agent…", ~1,700 characters) is dropped: it is generic
 assistant guidance that contradicts layer 3. Layers 1-7 are the static prefix,
-byte-identical for the whole session and cached on a breakpoint of its own. Layer 8
-comes after that breakpoint and is never part of it.
+byte-identical for the whole session, and the first block of the system message.
+Layer 8 is a block of its own after it.
 
 **A model with a Deep Agents harness profile gets a suffix after layer 6.** Deep Agents keeps
 prompt suffixes for a few model ids (three Claude models and the `gpt-5.x-codex` family) and
@@ -80,8 +81,8 @@ local time follow when that zone is not UTC. Two things there are deliberate:
   on every call and cost the cache of every layer behind it.
 - **A ten-minute bucket.** "Volatile" has a price of its own. The provider's
   cache key is a *prefix*, and the session's messages are cached behind it:
-  LangChain's Anthropic and Bedrock caching middlewares, and the harness on Claude
-  over an OpenAI-compatible endpoint, put a breakpoint on the last message. So a
+  LangChain's Anthropic and Bedrock caching middlewares, and LiteLLM's
+  `enable_anthropic_prompt_caching`, put a breakpoint on the last message. So a
   system block that differs between two calls re-prices the whole transcript
   behind it, not just its own ~40 tokens.
 
@@ -107,20 +108,26 @@ byte-identical prefixes. What the agent is told about the graph is the active
 state's outgoing edges, in layer 8, so the per-call graph cost scales with that
 state's out-degree.
 
-That also closes a disclosure hole. A state the agent cannot advance to is a
-state it cannot name, so a prompt injection has no map of the workflow to steer
-with.
+That also leaves a prompt injection no map of the workflow to steer with.
+
+**The workflow map is the one opt-in exception.** A workflow that declares
+`settings: { wholeGraph: true }` adds every state to layer 5, so the agent can plan
+its route (see [the workflow map](/guides/workflow-machine/#the-workflow-map)). The
+map is a function of the spec, so the prefix is still the same on every call of a
+session and caches with it. A cold cache pays for the map once per session, and
+every other call pays the provider's cached rate. The map grows with the state
+count and with the length of each `summary` and edge description.
 
 ## One rendering
 
 There is **one** model-facing payload. The reductions below are unconditional.
-No option and no spec setting selects a different rendering, so a disclosure test
-has a single payload shape to pin.
+The only spec setting that changes the rendering is `settings.wholeGraph`, which adds
+the workflow map to layer 5 and changes nothing else.
 
 What the rendering does:
 
-- **The graph stays out of the static prompt.** The rendered header carries
-  the workflow's `title` and root `instructions`. A state's own `instructions`,
+- **The graph stays out of the static prompt** unless the workflow map is on.
+  The rendered header carries the workflow's `title` and root `instructions`. A state's own `instructions`,
   edges and markers arrive per turn while it is active. Each state's
   guidance is billed once, for the turns where it applies.
 - **`task` is withheld** in every state of every assembly, and nothing grants it.
@@ -157,6 +164,8 @@ stay out of the static section.
   out rather than writing "Proceed".
 - A state's `summary` and `title` stay out of every model call and cost nothing.
   They are labels for people and hosts, so write them for whoever opens the spec.
+  With the workflow map on, `summary` is the state's line in the cached prefix:
+  one short line, written for the agent.
 - Splitting one broad state into several narrow ones does not widen the prefix.
   The cost is what each state's own block carries while that state is active.
 - Keep prose non-derivable. Anything the spec already says is re-sent on every
@@ -175,6 +184,20 @@ model call of that turn.
   happens after the model writes, so the transcript keeps the reference and the
   tool gets the value.
 
+### A long session
+
+A session's conversation is sent again on every model call until Deep Agents summarises its older
+part: at 85% of the model's input limit where LangChain knows the model, and at 170,000 estimated
+tokens where it does not, which is the case for a gateway's own model names.
+
+- **The summariser is Deep Agents' own.** The summary opens the conversation the model is shown,
+  and the messages it covers are appended to `conversation_history/` in the session, where the
+  agent can read them. The stored conversation stays whole: `sessions.messageCount` and
+  `archmax_get_history` return every message.
+- **The summary's model call is reported.** Deep Agents makes it on the workflow's model, around the
+  state's own call. It arrives as a `model-usage` event of its own, flagged `auxiliary: true`, and
+  counts in the session's `usage`. See [which calls are reported](#which-calls-are-reported).
+
 ### Measuring what you spend
 
 Read the `model-usage` events on a real run. They carry the provider's own exact
@@ -183,71 +206,25 @@ token counts, per turn, with `costUsd` when pricing is configured. See
 
 ## Prompt caching
 
-The archmax harness marks the stable prefix so the provider serves it at cache-read rates
-(~10% of input price on Anthropic). This is on by default.
+Caching is the provider's and the endpoint's job: the harness places no cache
+markers. What it does is keep the prompt cacheable. The system message is two
+content blocks. The **static** block (persona, platform prompt, rendered workflow
+header, upstream guidance) is byte-identical for the whole session. The
+**volatile** block holds the active state's section and the clock.
 
-To make that possible, the system message is split into two content blocks. The
-**static** block (persona, platform prompt, rendered workflow header, upstream
-guidance) is byte-identical for the whole session and carries the cache
-breakpoint. The **volatile** block holds the active state's section, and the
-harness never marks it (Deep Agents does, on `ChatAnthropic`; see below).
-
-Which mechanism applies is resolved from the model. **LangChain owns the
-provider mechanics wherever it has them**:
-
-| Model | Mechanism |
+| Model | Who caches |
 | --- | --- |
-| `ChatAnthropic` | LangChain's `anthropicPromptCachingMiddleware` |
-| `ChatBedrockConverse` (Claude/Nova) | LangChain's `bedrockPromptCachingMiddleware` |
-| Claude over an OpenAI-compatible endpoint | Explicit `cache_control` on the static block, the call's last message and the turn's opening message (no LangChain built-in exists for this path) |
-| Anything else | No markers. OpenAI and Gemini do automatic prefix caching, which the stable prefix already serves. |
+| OpenAI, DeepSeek, Gemini | The provider, by prefix, on its own. The stable prefix already serves it. |
+| Claude behind LiteLLM | LiteLLM's `enable_anthropic_prompt_caching` (see [Behind LiteLLM](/reference/configuration/#behind-litellm)). It marks the system message's last block and the latest message. |
+| `ChatAnthropic`, `ChatBedrockConverse` passed to `createAgent` | LangChain's caching middleware, which `createDeepAgent` installs for these two clients (5-minute lifetime). |
 
-**Deep Agents caches `ChatAnthropic` and `ChatBedrockConverse` on its own.** For those two
-clients `createDeepAgent` installs LangChain's caching middleware itself, whatever `promptCache`
-says:
+On Claude both of those mark the last system block, which is the volatile block.
+Calls within one state, where it holds still, read the cache; the first call after
+it changes writes the system prefix and the messages again.
 
-- With caching on, the harness's copy of that middleware replaces Deep Agents', so your lifetime
-  holds.
-- With caching off, Deep Agents' copy stays: the model is still cached, with a 5-minute lifetime.
-- On `ChatAnthropic`, Deep Agents also puts its own breakpoint on the last system block, which is
-  the volatile block.
-- `ChatBedrockConverse` places its system cache point after the last system block, so on Bedrock
-  the cached system prefix includes the volatile block too.
-
-A turn that changes the volatile block therefore re-writes the system prefix on these clients.
-Calls within one state, where the volatile block holds still, read from cache as usual.
-
-**On Claude over an OpenAI-compatible endpoint the harness caches the session's messages too.**
-Every model call carries the same marker in three places, within Anthropic's limit of four:
-
-- the static block, so the tools and the static prefix are always a read point;
-- the call's last message, so each call reads everything the call before it sent, earlier turns
-  and this turn's tool calls and results included, and writes only what is new since;
-- the message that opened the turn, a read point at the same position on every call of the turn,
-  so the earlier turns stay cached even where a gateway drops a marker on a tool result.
-
-Every user and tool message goes out as content blocks, so a message is sent the same way on every
-call, marked or not. The markers are placed on the request only: the session's transcript, its
-checkpoints and its events never carry one. Since each call writes its new messages, the cache
-*write* rate now matters as much as the read rate. A call whose volatile block differs from the
-previous call's writes the messages again, and still reads the tools and the static prefix from
-the static block's marker.
-
-An unrecognized model never fails a session. It gets no markers and no
-`warning`; the `prompt-shaping` event names its strategy (`unsupported`). To
-confirm the provider's automatic caching works, watch `cacheReadTokens` on the
-`model-usage` events: it rises from the second call of a turn on. If it stays at
-zero, the provider caches nothing. See
-[reading tokens and cost](#reading-tokens-and-cost).
-
-| Variable | Description |
-| --- | --- |
-| `ARCHMAX_PROMPT_CACHE` | Master switch (default on) |
-| `ARCHMAX_PROMPT_CACHE_TTL` | `5m` (default) or `1h`. A 1-hour lifetime costs more per cache *write*; it pays off for sessions that pause (e.g. parked at a human state). |
-
-```ts
-await createAgent({ promptCache: { enabled: true, ttl: "1h" } });
-```
+To confirm caching works, watch `cacheReadTokens` on the `model-usage` events: it
+rises from the second call of a turn on. If it stays at zero, nothing is cached.
+See [reading tokens and cost](#reading-tokens-and-cost).
 
 ### Where caching misses
 
@@ -272,11 +249,34 @@ per model call, carrying:
 - `inputTokens`, `outputTokens`
 - `cacheReadTokens`, `cacheCreationTokens`
 - `costUsd`, when pricing is configured
+- `auxiliary: true`, on a call that is not the state's own
 
 `inputTokens` is the **total** input count, and `cacheReadTokens` and
 `cacheCreationTokens` break it down. Subtract both from `inputTokens` and you
 have the part billed at the full input rate, which is the figure the table at the
 end of this page carries.
+
+### Which calls are reported
+
+Every model call LangChain makes during a session's turn, whoever makes it.
+
+- **A state's own call**, an agent's or a grader's, is read from the message it returns.
+- **A call made around it** is read where LangChain reports the call to the turn's callbacks. Its
+  answer is no message of the session, so nothing else could read it. Deep Agents' summary of the
+  older conversation is the one every session can make. A middleware or a tool of yours that calls
+  a chat model through LangChain is reported the same way. Such an event carries `auxiliary: true`
+  and the state it was made in, is priced by the same table, and falls back to the workflow's model
+  when its answer names none.
+
+An auxiliary call is reported by the model step that follows it, ahead of that step's own call, and
+that step adds it to the session's `usage`. One that no model step follows, because the call it was
+made for failed, is reported when the turn ends, and the session's stored total leaves it out.
+
+A host that counts answers, to notice a model that reports no usage, skips the events flagged
+`auxiliary`: they answer nothing a person reads.
+
+A plain agent reports no usage events at all. A call made outside LangChain, such as a tool that
+calls a provider's HTTP API directly, is not seen.
 
 There is deliberately no "run finished" event to wait for. Your `invoke`
 returning *is* the end of the session, and that is where you read the totals. The
@@ -372,7 +372,9 @@ provider serves it from cache like the rest of the prefix.
 
 ## Turning caching off
 
-`ARCHMAX_PROMPT_CACHE=0` removes every cache marker the harness places. A `ChatAnthropic` or
-`ChatBedrockConverse` model is still cached by the middleware Deep Agents adds for it (see
-[prompt caching](#prompt-caching)). What the kernel permits is decided by the spec and the
-governance rules, so it reads the same with caching on or off.
+Turn it off where it is turned on: LiteLLM's `enable_anthropic_prompt_caching`, or
+the provider's own setting. A `ChatAnthropic` or `ChatBedrockConverse` model is
+still cached by the middleware Deep Agents adds for it. What the kernel permits is
+decided by the spec and the governance rules, so it reads the same with caching on
+or off.
+

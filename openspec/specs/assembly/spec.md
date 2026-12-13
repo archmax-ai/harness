@@ -13,7 +13,7 @@ versioning, and how the package is distributed.
 
 ### Requirement: `createAgent` mirrors `createDeepAgent`
 
-`createAgent(params)` SHALL accept Deep Agents' own parameters under Deep Agents' names and meanings — `model`, `tools`, `systemPrompt`, `middleware`, `backend`, `skills`, `checkpointer`, `store`, `interruptOn`, `name`, `description` — so a `createDeepAgent` call ports by changing only the import, with one recorded exception. the harness's concerns SHALL be additive options that rename or reshape no shared concept: `workflow`, `workspace` (`rootDir`, `mounts`, `sessionStore`), `authoring`, `trigger`, `variables`, `sessionPath`, `modelFactory`, `essentialTools`, `policyRules`, `sandboxRuntime`, `onEvent`, `promptCache`, `pricing`, `clock`. `store`, `interruptOn` and `name` SHALL reach `createDeepAgent` untouched on both the governed and the plain composition, and `middleware` SHALL be honoured on both — appended after the runtime's own middleware — so `toolMocks` reports the host's tool-mock middleware on a plain agent too.
+`createAgent(params)` SHALL accept Deep Agents' own parameters under Deep Agents' names and meanings — `model`, `tools`, `systemPrompt`, `middleware`, `backend`, `skills`, `checkpointer`, `store`, `interruptOn`, `name`, `description` — so a `createDeepAgent` call ports by changing only the import, with one recorded exception. the harness's concerns SHALL be additive options that rename or reshape no shared concept: `workflow`, `workspace` (`rootDir`, `mounts`, `sessionStore`), `authoring`, `trigger`, `variables`, `sessionPath`, `modelFactory`, `essentialTools`, `policyRules`, `sandboxRuntime`, `onEvent`, `pricing`, `clock`. There SHALL be no `promptCache` option: prompt caching is the endpoint's, the provider's or the host's model's concern, never the runtime's. `store`, `interruptOn` and `name` SHALL reach `createDeepAgent` untouched on both the governed and the plain composition, and `middleware` SHALL be honoured on both — appended after the runtime's own middleware — so `toolMocks` reports the host's tool-mock middleware on a plain agent too.
 
 `subagents` SHALL NOT be a parameter. It is the one deliberate deviation from parity: an agent-facing subagent is not a concept the archmax harness offers, because each need it served has a governed construct — grading is a **grader state** on the graph (see `automated-states`), and delegating work to another reasoning context is a **sub-workflow**. Assembly SHALL register no subagent of its own with `createDeepAgent`, on either composition: a grader state's subagent is built by the runtime for each run of that state and is never registered. `createDeepAgent` builds its general-purpose subagent on every composition and takes no parameter
 that leaves it out: a governed agent SHALL NOT be offered `task` in any state (see `governance`),
@@ -29,6 +29,11 @@ Deep Agent is.
 
 - **WHEN** a consumer passes `subagents`
 - **THEN** it is a type error, and the documented parity list records the parameter as removed with grader states and sub-workflows as its replacements
+
+#### Scenario: There is no prompt-cache option
+
+- **WHEN** a consumer passes `promptCache`
+- **THEN** it is a type error
 
 #### Scenario: A plain agent is offered task
 
@@ -263,7 +268,7 @@ Grader states SHALL add no file to that list: a grader's instructions arrive ins
 
 ### Requirement: System prompt composition
 
-Assembly SHALL compose the system prompt from, in order: `AGENTS.md`; the consumer's `systemPrompt`; the platform prompt, for a governed agent only (`.platform/system/GRAPH_STATE.md` when the workspace serves it, else the prompt compiled into the runtime, whatever the backend); the workspace-zones section rendered from the resolved mounts; the workflow header rendered from the spec — its `title` and root `instructions`, and no state of the graph; and the `WORKFLOW.md` prose with HTML comments stripped. It SHALL hand that text to `createDeepAgent` as `systemPrompt: { prefix, base: null }`, so Deep Agents' own base prompt is dropped and the persona leads. The middleware's tool guidance (the `write_todos` section) and the volatile "Current state" block — which carries the current date and time (rounded to a ten-minute bucket so a turn's calls share one line) or the pinned instant when one is set (see "The clock can be pinned"), the active state's `instructions`, its outgoing transitions, its markers, the run's trigger signature, its skills, the governed mounts it reaches with their read-only/read-write posture, its variable names and its argument constraints — follow per model call; the composed layers SHALL be the cacheable prefix. Because the prefix is a function of the workflow's header alone, it SHALL NOT grow with the number of states. A plain agent (no machine) SHALL get no platform prompt. `resolveSystemPrompt` SHALL take the override path as a required `platformBackendPath`, `null` leaving the platform layer out.
+Assembly SHALL compose the system prompt from, in order: `AGENTS.md`; the consumer's `systemPrompt`; the platform prompt, for a governed agent only (`.platform/system/GRAPH_STATE.md` when the workspace serves it, else the prompt compiled into the runtime, whatever the backend); the workspace-zones section rendered from the resolved mounts; the workflow header rendered from the spec — its `title` and root `instructions`, then the workflow map when the spec declares `settings.wholeGraph: true`, and otherwise no state of the graph; and the `WORKFLOW.md` prose with HTML comments stripped. It SHALL hand that text to `createDeepAgent` as `systemPrompt: { prefix, base: null }`, so Deep Agents' own base prompt is dropped and the persona leads. The middleware's tool guidance (the `write_todos` section) and the volatile "Current state" block — which carries the current date and time (rounded to a ten-minute bucket so a turn's calls share one line) or the pinned instant when one is set (see "The clock can be pinned"), the active state's `instructions`, its outgoing transitions, its markers, the run's trigger signature, its skills, the governed mounts it reaches with their read-only/read-write posture, its variable names and its argument constraints — follow per model call; the composed layers SHALL be the cacheable prefix. Without the workflow map the prefix is a function of the workflow's header alone and SHALL NOT grow with the number of states; with it, the prefix grows with the graph and stays identical on every model call of a session. A plain agent (no machine) SHALL get no platform prompt. `resolveSystemPrompt` SHALL take the override path as a required `platformBackendPath`, `null` leaving the platform layer out.
 
 #### Scenario: Persona leads, base prompt absent
 
@@ -273,7 +278,7 @@ Assembly SHALL compose the system prompt from, in order: `AGENTS.md`; the consum
 #### Scenario: The prefix does not grow with the graph
 
 - **WHEN** a one-state workflow and a twenty-state workflow declare the same `title` and root
-  `instructions`
+  `instructions`, and neither declares `settings.wholeGraph`
 - **THEN** their cacheable prefixes are byte-identical, and neither carries any state's slug,
   title, summary, markers or transitions
 
@@ -385,18 +390,50 @@ A turn whose run configuration carries a non-empty clock SHALL show that instant
 
 ### Requirement: Model configuration
 
-When neither `model` nor `modelFactory` is given, assembly SHALL use `createChatModel()`: a `ChatOpenAI` pointed at any OpenAI-compatible endpoint, configured from `ARCHMAX_API_BASE_URL`, `ARCHMAX_API_KEY`, `ARCHMAX_MODEL`, and optional `ARCHMAX_TEMPERATURE`, `ARCHMAX_MAX_TOKENS`, `ARCHMAX_STREAMING` (default on, with `streamUsage`). `.env` SHALL be loaded from the workspace root (`workspace.rootDir`, else the consumer's working directory), never from the package's install directory, and a variable already in the process environment SHALL win. `ARCHMAX_MODEL` SHALL be the default a spec may override, not the last word: `settings.model` and a state's `model` name the id a turn runs on, over the same endpoint and credentials.
+When neither `model` nor `modelFactory` is given, assembly SHALL use `createChatModel()`: a `ChatOpenAI` pointed at any OpenAI-compatible endpoint, configured from `ARCHMAX_API_BASE_URL`, `ARCHMAX_API_KEY`, `ARCHMAX_MODEL`, and optional `ARCHMAX_TEMPERATURE`, `ARCHMAX_MAX_TOKENS`, `ARCHMAX_STREAMING` (default on, with `streamUsage`), `ARCHMAX_API_MODE` and `ARCHMAX_REASONING_EFFORT`. `.env` SHALL be loaded from the workspace root (`workspace.rootDir`, else the consumer's working directory), never from the package's install directory, and a variable already in the process environment SHALL win. `ARCHMAX_MODEL` SHALL be the default a spec may override, not the last word: `settings.model` and a state's `model` name the id a turn runs on, over the same endpoint and credentials.
 
-`modelFactory(role, env, requested?)` SHALL supply the model per role — `ModelRole = "agent" | "judge" | "grader"`: `agent` (the session's agent), `judge` (the case grader) and `grader` (a grader state's subagent); there SHALL be no `rubric` role — with `env` a thunk so a factory bringing its own credentials never loads `ARCHMAX_*`; an explicit `model` SHALL take precedence for the agent role. `requested` SHALL carry the model id the spec asks for — for the `grader` role the grader state's `model` else the spec's `settings.model`, and for the `agent` role the state's `model` else the spec's `settings.model` — so one seam resolves every model the runtime uses; a factory that ignores the argument SHALL behave as though it were absent. `createChatModel` SHALL apply a `requested` id over `ARCHMAX_MODEL`, keeping the configured endpoint and credentials, and SHALL build one model per distinct id per assembly.
+`ARCHMAX_API_MODE` SHALL choose the API the model calls: `responses` (the default) or `chat`; any other value SHALL fail `loadEnv` naming the key and the accepted values. On `responses`, the model SHALL call the endpoint's Responses API, and each model call SHALL send back, as the input for every earlier assistant turn, the output items that turn's response returned, reasoning items included, unchanged, whether the response was streamed or not. On `chat`, the model SHALL call chat completions and SHALL send no reasoning back: no field of a response's reasoning is copied into a later request. `ARCHMAX_REASONING_EFFORT`, when set, SHALL be sent as the request's reasoning effort in either mode, whatever the model id; when it is set and the mode is `chat`, `ARCHMAX_MAX_TOKENS` SHALL be sent as `max_completion_tokens` and never as `max_tokens`, and assembly SHALL emit one `warning` saying that the model's reasoning is not kept between model calls on chat completions. The runtime SHALL NOT rewrite, translate or re-shape a provider's reasoning in either mode.
+
+`modelFactory(role, env, requested?)` SHALL supply the model per role — `ModelRole = "agent" | "judge" | "grader"`: `agent` (the session's agent), `judge` (the case grader) and `grader` (a grader state's subagent); there SHALL be no `rubric` role — with `env` a thunk so a factory bringing its own credentials never loads `ARCHMAX_*`; an explicit `model` SHALL take precedence for the agent role. `requested` SHALL carry the model id the spec asks for — for the `grader` role the grader state's `model` else the spec's `settings.model`, and for the `agent` role the state's `model` else the spec's `settings.model` — so one seam resolves every model the runtime uses; a factory that ignores the argument SHALL behave as though it were absent. `createChatModel` SHALL apply a `requested` id over `ARCHMAX_MODEL`, keeping the configured endpoint, credentials, API mode and reasoning effort, and SHALL build one model per distinct id per assembly.
 
 A grader state's model SHALL be resolved once per composition, however many times the state runs (see `automated-states`): through `modelFactory("grader", env, requested)` when a factory is supplied; otherwise the env-configured model at the requested id, or the assembly's default agent model when neither the state nor the spec declares an id.
 
-`createChatModel` SHALL read a response naming no role, or a role the chat-completions protocol does not define for another turn, as the assistant's, on both the streaming-delta and the whole-message conversion seams.
+On `chat`, `createChatModel` SHALL read a response naming no role, or a role the chat-completions protocol does not define for another turn, as the assistant's, on both the streaming-delta and the whole-message conversion seams.
 
 #### Scenario: Factory supplies every model
 
 - **WHEN** `modelFactory` is supplied and no `ARCHMAX_*` variable is set
 - **THEN** assembly succeeds, and the agent, case-grader and grader-state models all come from the factory
+
+#### Scenario: The Responses API is the default
+
+- **WHEN** `ARCHMAX_API_MODE` is unset
+- **THEN** the env-configured model calls the endpoint's Responses API
+
+#### Scenario: Reasoning is sent back on the Responses API
+
+- **WHEN** a turn's first model call on the Responses API returns a reasoning item and a tool call, and the turn makes a second model call
+- **THEN** the second call's input carries that reasoning item exactly as the first response returned it, streamed or not
+
+#### Scenario: Chat mode sends no reasoning back
+
+- **WHEN** `ARCHMAX_API_MODE=chat` and a response carries `reasoning_content`
+- **THEN** the next request's assistant turn carries no `reasoning_content`
+
+#### Scenario: Reasoning requested on chat mode is warned about
+
+- **WHEN** `ARCHMAX_API_MODE=chat` and `ARCHMAX_REASONING_EFFORT=high`
+- **THEN** the request carries the reasoning effort, and assembly emits one `warning` saying the reasoning is not kept between model calls
+
+#### Scenario: Reasoning effort reaches a model id the provider library does not know
+
+- **WHEN** `ARCHMAX_MODEL=openai/gpt-5` and `ARCHMAX_REASONING_EFFORT=high`, in either mode
+- **THEN** the request carries the reasoning effort, and on `chat` with `ARCHMAX_MAX_TOKENS=500` it carries `max_completion_tokens: 500` and no `max_tokens`
+
+#### Scenario: An unknown API mode fails loading
+
+- **WHEN** `ARCHMAX_API_MODE=completions`
+- **THEN** `loadEnv` throws naming `ARCHMAX_API_MODE` and the values `responses` and `chat`
 
 #### Scenario: A grader state's model id reaches the factory
 
@@ -424,7 +461,7 @@ A grader state's model SHALL be resolved once per composition, however many time
 #### Scenario: The default path applies the requested id
 
 - **WHEN** a grader state declares a `model` and no `modelFactory` is supplied
-- **THEN** the grader runs on that id against the configured endpoint and credentials, and no other role's model changes
+- **THEN** the grader runs on that id against the configured endpoint, credentials and API mode, and no other role's model changes
 
 #### Scenario: A grader with no declared id runs on the default model
 
@@ -527,7 +564,7 @@ learns that supplying `modelFactory` instead is what honours the declaration. A 
 
 ### Requirement: Extension options
 
-`essentialTools` SHALL name host tools treated as always-on (disclosed and permitted in every state, still narrowed by a per-state entry and bound by safety and policy rules), and SHALL apply to every child machine the assembly composes. `toolPaths` SHALL declare host tools' path arguments by tool name (see the governance requirement "Tools declare their path arguments"), and SHALL apply to every child machine the assembly composes. `toolConnections` SHALL declare, by tool name, the argument through which a host tool takes its connection (see the governance requirement "Tools declare the argument that carries their connection"), and SHALL apply to every child machine the assembly composes. `policyRules` SHALL insert custom kernel rules after the safety and `policy` rules and before per-state grants. `sandboxRuntime` SHALL replace the default QuickJS runtime for the sandbox tools and code-state scripts. There SHALL be no option registering a custom hook kind: `hookExecutors` and the `HookExecutor` type are removed. Omitting every extension option SHALL yield the default behaviour.
+`essentialTools` SHALL name host tools treated as always-on (disclosed and permitted in every state, still narrowed by a per-state entry and bound by safety and policy rules), and SHALL apply to every child machine the assembly composes. `toolPaths` SHALL declare host tools' path arguments by tool name (see the governance requirement "Tools declare their path arguments"), and SHALL apply to every child machine the assembly composes. `toolConnections` SHALL declare, by tool name, the argument through which a host tool takes its connection (see the governance requirement "Tools declare the argument that carries their connection"), and SHALL apply to every child machine the assembly composes. `policyRules` SHALL insert custom kernel rules after the safety and `policy` rules and before per-state grants. `sandboxRuntime` SHALL replace the default QuickJS runtime for the sandbox tools and code-state scripts. There SHALL be no option registering a custom hook kind: `hookExecutors` and the `HookExecutor` type are removed. `deliveries` SHALL name where a running turn takes its session's pending deliveries (see the runtime requirement "A running turn takes the host's pending deliveries"); it SHALL reach the governed root composition only, never a child composition. `messageCheckpoints` SHALL be `"delta"`, the default, or `"whole"` (see the workspace-and-sessions requirement "Whole message checkpoints on request"), for a governed and a plain agent alike. Omitting every extension option SHALL yield the default behaviour.
 
 #### Scenario: There are no hook executors to register
 
@@ -546,6 +583,11 @@ learns that supplying `modelFactory` instead is what honours the declaration. A 
   delegates to one whose state allows `rest__request` through `nominatim` only
 - **THEN** a call in the child session naming `zaepflefinder` is blocked with `tool.not-allowed`
 
+#### Scenario: A child session is asked for no deliveries
+
+- **WHEN** a host passes `deliveries` and a state calls a sub-workflow
+- **THEN** `take` is called with the calling session's id only
+
 ### Requirement: Diagnostics flow through the event stream
 
 Every assembly-time and runtime diagnostic — `interpreter-enabled`, `skills-loaded`, `prompt-shaping`, `graph-topology`, spec-load and platform-prompt `warning`s, usage — SHALL be emitted as a `WorkflowLifecycleEvent`. When `onEvent` is supplied it SHALL receive every event and the runtime SHALL write nothing to the console; when omitted, a default console subscriber renders them.
@@ -561,50 +603,6 @@ There SHALL be no grader-loading diagnostic: grader states arrive with the spec,
 
 - **WHEN** an agent is assembled for a workflow declaring grader states
 - **THEN** no event reports graders being loaded
-
-### Requirement: Prompt cache and pricing options
-
-`promptCache` (enable flag and lifetime) SHALL resolve against the spec's `settings.prompt_cache` and `ARCHMAX_PROMPT_CACHE` / `ARCHMAX_PROMPT_CACHE_TTL`, defaulting to enabled with the short lifetime; a model that supports no cache strategy SHALL produce no `warning`, its strategy being reported only by the `prompt-shaping` event. The strategy SHALL be resolved per model the assembly can run on — the default agent model and every id the spec declares — and the per-call `anthropic-compat` breakpoint SHALL be placed according to the strategy of the model in force for that call. The **model id** in force for a state SHALL be resolved alongside its strategy, once per composition and from the model the assembly will actually run, so it is available however that model was chosen — an id the spec declares, the environment's configured id, an explicit `model` instance, or one a `modelFactory` returned — and a model exposing no id SHALL resolve to none rather than failing assembly. LangChain's provider-native caching middleware SHALL be wired from the workflow-level model; when a state's model resolves to a different native strategy, assembly SHALL emit a `warning` naming the state rather than silently applying the wrong one. `pricing` (USD per 1M tokens keyed by model id, `default` for any) SHALL fall back to `ARCHMAX_PRICE_INPUT` / `ARCHMAX_PRICE_OUTPUT` / `ARCHMAX_PRICE_CACHE_READ` / `ARCHMAX_PRICE_CACHE_WRITE`; a table keyed by real model ids SHALL price calls whether or not the endpoint echoes an id back, and without pricing, cost SHALL be omitted, never reported as zero. Neither option SHALL change which tools are permitted or which states exist.
-
-#### Scenario: Pricing configured
-
-- **WHEN** `pricing` is supplied for the configured model
-- **THEN** `costUsd` appears on usage events, in `metadata.json` and on the session summary
-
-#### Scenario: A table keyed by the configured id needs no echo
-
-- **WHEN** `pricing` carries an entry keyed by the id the environment configures, no `default` entry, and the endpoint returns usage without naming a model
-- **THEN** `costUsd` is computed from that entry rather than omitted
-
-#### Scenario: The breakpoint follows the model in force
-
-- **WHEN** a state declares a model whose cache strategy is `anthropic-compat` while the
-  workflow's default model's is `off`
-- **THEN** that state's calls carry the explicit `cache_control` breakpoint and the other states'
-  calls carry none
-
-#### Scenario: A mixed native strategy is reported
-
-- **WHEN** a state's model resolves to a native caching strategy the workflow-level model does not
-  use
-- **THEN** assembly emits a `warning` naming the state, and the native middleware stays wired from
-  the workflow-level model
-
-#### Scenario: Per-model pricing
-
-- **WHEN** a workflow runs two states on two ids and `pricing` carries an entry for each
-- **THEN** each call's `costUsd` is computed from the entry for the model that answered
-
-#### Scenario: Per-state pricing without an echoed id
-
-- **WHEN** a workflow runs two states on two declared ids, `pricing` carries an entry for each, and neither response names a model
-- **THEN** each state's calls are priced from the entry for the id that state was assembled to run
-
-#### Scenario: A model with no cache strategy raises no warning
-
-- **WHEN** a workflow declares a state whose model supports no cache strategy, beside a state whose model's native strategy differs from the workflow-level model's
-- **THEN** the only prompt-cache `warning` assembly emits names the state with the mismatched native strategy
-- **AND** no `warning` names the model with no cache strategy
 
 ### Requirement: Trigger, variables and session path defaults
 
@@ -853,3 +851,27 @@ check or a serializer walking the context does not throw.
   each time once by the model and once by a script through the PTC gateway
 - **THEN** it reads `context.sessionId` `s1` in the parent and `childSessionId("s1", 1)`, `s1~1`, in
   the child, from both callers
+
+### Requirement: Pricing options
+
+The **model id** in force for a state SHALL be resolved once per composition and from the model the assembly will actually run, so it is available however that model was chosen — an id the spec declares, the environment's configured id, an explicit `model` instance, or one a `modelFactory` returned — and a model exposing no id SHALL resolve to none rather than failing assembly. `pricing` (USD per 1M tokens keyed by model id, `default` for any) SHALL fall back to `ARCHMAX_PRICE_INPUT` / `ARCHMAX_PRICE_OUTPUT` / `ARCHMAX_PRICE_CACHE_READ` / `ARCHMAX_PRICE_CACHE_WRITE`; a table keyed by real model ids SHALL price calls whether or not the endpoint echoes an id back, and without pricing, cost SHALL be omitted, never reported as zero. `pricing` SHALL NOT change which tools are permitted or which states exist.
+
+#### Scenario: Pricing configured
+
+- **WHEN** `pricing` is supplied for the configured model
+- **THEN** `costUsd` appears on usage events, in `metadata.json` and on the session summary
+
+#### Scenario: A table keyed by the configured id needs no echo
+
+- **WHEN** `pricing` carries an entry keyed by the id the environment configures, no `default` entry, and the endpoint returns usage without naming a model
+- **THEN** `costUsd` is computed from that entry rather than omitted
+
+#### Scenario: Per-model pricing
+
+- **WHEN** a workflow runs two states on two ids and `pricing` carries an entry for each
+- **THEN** each call's `costUsd` is computed from the entry for the model that answered
+
+#### Scenario: Per-state pricing without an echoed id
+
+- **WHEN** a workflow runs two states on two declared ids, `pricing` carries an entry for each, and neither response names a model
+- **THEN** each state's calls are priced from the entry for the id that state was assembled to run

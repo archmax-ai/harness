@@ -26,6 +26,7 @@ import {
 import { decide } from "../kernel/kernel.js";
 import type { WorkflowMachine } from "../machine/machine.js";
 import { signatureValueIssues } from "../machine/signature.js";
+import { isWaitDurationShaped, parseWaitDuration, WAIT_DURATION_FORM } from "../machine/wait-duration.js";
 import {
   ADVANCE_TOOL,
   GET_VARIABLES_TOOL,
@@ -438,15 +439,8 @@ export function handleAdvance(
 
 // --- archmax_wait ----------------------------------------------------------------
 
-/** The relative form of `until`: a positive integer and a unit, e.g. `30m`, `1d`. */
-const RELATIVE = /^(\d+)(ms|s|m|h|d)$/;
-
-const UNIT_MS: Record<string, number> = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 };
-
 /** The accepted `until` forms, quoted verbatim in every rejection. */
-export const WAIT_UNTIL_FORMS =
-  "a relative duration ('30m', '2h', '1d' — integer plus ms|s|m|h|d) or an absolute " +
-  "ISO-8601 instant ('2026-08-13T09:00:00Z')";
+export const WAIT_UNTIL_FORMS = `${WAIT_DURATION_FORM} or an absolute ISO-8601 instant ('2026-08-13T09:00:00Z')`;
 
 export type WaitUntilResult =
   | { resumeAt: string; error?: undefined }
@@ -461,12 +455,9 @@ export type WaitUntilResult =
 export function resolveWaitUntil(until: string, now: number): WaitUntilResult {
   const value = until.trim();
   if (value === "") return { error: "'until' is empty." };
-  const relative = RELATIVE.exec(value);
-  if (relative) {
-    const amount = Number(relative[1]);
-    if (amount <= 0) return { error: `'until' must be a positive duration; got '${value}'.` };
-    return { resumeAt: new Date(now + amount * UNIT_MS[relative[2]!]!).toISOString() };
-  }
+  const duration = parseWaitDuration(value);
+  if (duration !== undefined) return { resumeAt: new Date(now + duration).toISOString() };
+  if (isWaitDurationShaped(value)) return { error: `'until' must be a positive duration; got '${value}'.` };
   // Only ISO-8601-shaped input is tried as an instant: `Date.parse` accepts loose, locale-dependent forms.
   if (/^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/.test(value)) {
     const parsed = Date.parse(value);

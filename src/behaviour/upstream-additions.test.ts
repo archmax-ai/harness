@@ -120,16 +120,11 @@ function providerModel(client: string, model: string) {
  * system block (`[static, volatile]`) and the `cache_control` model setting of
  * its one model call.
  */
-async function oneCall(
-  client: string,
-  model: string,
-  promptCache: { enabled: boolean; ttl?: "5m" | "1h" },
-) {
+async function oneCall(client: string, model: string) {
   const provider = providerModel(client, model);
   const agent = await createAgent({
     workflow: "w",
     model: provider as never,
-    promptCache,
     onEvent: () => {},
     workspace: { rootDir: workspaceWith(SPEC), sessionStore: createMemorySessionStore() },
   });
@@ -144,23 +139,14 @@ async function oneCall(
 }
 
 // Deep Agents adds LangChain's caching middleware for these two clients, and for
-// `ChatAnthropic` its own breakpoint on the last system block, whatever
-// `promptCache` says. The harness's own copy of LangChain's middleware has the
-// same name, so with caching on it replaces Deep Agents' (its TTL holds); with
-// caching off nothing replaces it. What 0.5.0 does about it is open.
+// `ChatAnthropic` its own breakpoint on the last system block. The runtime adds no
+// caching of its own, so this is what a host passing either client gets.
 describe("Deep Agents' own prompt caching", () => {
   const ANTHROPIC = ["ChatAnthropic", "claude-sonnet-4-5"] as const;
   const BEDROCK = ["ChatBedrockConverse", "anthropic.claude-sonnet-4-5-20250929-v1:0"] as const;
 
   it("marks a ChatAnthropic agent's volatile block, not its static one", async () => {
-    expect(await oneCall(...ANTHROPIC, { enabled: true, ttl: "1h" })).toEqual({
-      blocks: [null, { type: "ephemeral" }],
-      setting: { type: "ephemeral", ttl: "1h" },
-    });
-  });
-
-  it("caches a ChatAnthropic agent with caching turned off", async () => {
-    expect(await oneCall(...ANTHROPIC, { enabled: false })).toEqual({
+    expect(await oneCall(...ANTHROPIC)).toEqual({
       blocks: [null, { type: "ephemeral" }],
       setting: { type: "ephemeral", ttl: "5m" },
     });
@@ -169,14 +155,7 @@ describe("Deep Agents' own prompt caching", () => {
   // `ChatBedrockConverse` turns the setting into a `cachePoint` after the last
   // system block (the volatile one), after the last message and after the tools.
   it("leaves a ChatBedrockConverse agent's blocks unmarked and caches by setting", async () => {
-    expect(await oneCall(...BEDROCK, { enabled: true, ttl: "1h" })).toEqual({
-      blocks: [null, null],
-      setting: { type: "ephemeral", ttl: "1h" },
-    });
-  });
-
-  it("caches a ChatBedrockConverse agent with caching turned off", async () => {
-    expect(await oneCall(...BEDROCK, { enabled: false })).toEqual({
+    expect(await oneCall(...BEDROCK)).toEqual({
       blocks: [null, null],
       setting: { type: "ephemeral", ttl: "5m" },
     });

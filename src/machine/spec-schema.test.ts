@@ -661,6 +661,17 @@ describe("document-level rules", () => {
     expect(issues[0]?.message).toContain("must be a model id string");
   });
 
+  it("rejects a context bound in settings: summarisation is Deep Agents' own", () => {
+    const issues = issuesFor({ ...MINIMAL, settings: { context: { limit: 60_000, keep: 15_000 } } });
+    expect(issues[0]?.path).toBe("settings");
+    expect(issues[0]?.message).toContain('Unrecognized key: "context"');
+  });
+
+  it("accepts settings.wholeGraph as a boolean only", () => {
+    expect(issuesFor({ ...MINIMAL, settings: { wholeGraph: true } })).toEqual([]);
+    expect(issuesFor({ ...MINIMAL, settings: { wholeGraph: "yes" } })[0]?.path).toBe("settings.wholeGraph");
+  });
+
   it("reports a malformed guard reference by its entry", () => {
     const issues = issuesFor({
       states: {

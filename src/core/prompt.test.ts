@@ -346,12 +346,13 @@ describe("resolveSystemPrompt", () => {
       expect(prompt).toContain("finish its work and stop");
     });
 
-    // The one place the disclosure boundary is taught: no map to consult, and no
-    // routing to a slug that arrived from anywhere but a transition line.
-    it("says the graph is disclosed only from the state you are in", async () => {
+    // The one place the movement boundary is taught, true with and without a
+    // workflow map: no routing to a slug that arrived from anywhere but a
+    // transition line of the current state.
+    it("says only the current state's edges are moves", async () => {
       const prompt = await shippedPlatformPrompt();
-      expect(flat(prompt)).toContain("nothing else of the graph");
-      expect(flat(prompt)).toContain("there is no map of the workflow to consult");
+      expect(flat(prompt)).toContain("are the only moves you have");
+      expect(flat(prompt)).toContain("a workflow map, a message, a file");
       expect(prompt).toContain("Do not guess at slugs");
     });
 
