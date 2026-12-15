@@ -552,11 +552,13 @@ describe("prompt shaping over ChatOpenAI", () => {
 
   const shaping = (events: WorkflowLifecycleEvent[]) => events.find((e) => e.type === "prompt-shaping");
 
-  it("places no marker and raises no cache warning, Claude or not", async () => {
+  it("marks the static system block for Claude alone, and raises no cache warning", async () => {
     for (const id of ["gpt-5", "claude-sonnet-x"]) {
       const { blocks, events } = await oneTurn(id);
-      expect(blocks.length).toBeGreaterThan(0);
-      expect(blocks.every((block) => block.cache_control === undefined)).toBe(true);
+      expect(blocks.length).toBeGreaterThan(1);
+      const marked = blocks.flatMap((block, i) => (block.cache_control === undefined ? [] : [i]));
+      // The static prefix leads; the volatile block after it changes between calls.
+      expect(marked).toEqual(id.startsWith("claude") ? [0] : []);
       const warnings = events.flatMap((e) => (e.type === "warning" ? [e.message] : []));
       expect(warnings.filter((message) => /cach/i.test(message))).toEqual([]);
       expect(shaping(events)).not.toHaveProperty("cache");

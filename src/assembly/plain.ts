@@ -8,6 +8,7 @@ import { z } from "zod";
 import { asCompiledAgentGraph, wholeMessagesField, type CompiledAgentGraph } from "../core/deepagents.js";
 import { TOOL_MOCK_MIDDLEWARE_NAME } from "../core/tool-mocks.js";
 import { withoutDeletion } from "../core/workspace-router.js";
+import { claudePromptCacheMiddleware } from "../workflow/prompt-cache.js";
 import { createTelemetryMiddleware } from "./telemetry-middleware.js";
 import {
   fileReadMiddleware,
@@ -38,6 +39,9 @@ export function composePlain(
     todoMiddleware(),
     ...fileReadMiddleware(ctx),
     ...(ctx.params.middleware ?? []),
+    // After the host's, so its markers land on the request as sent. Nothing in a plain
+    // agent's system message changes between calls, so the marker goes on its last block.
+    claudePromptCacheMiddleware("last"),
   ];
   const deepAgent = createDeepAgent({
     model: ctx.model,

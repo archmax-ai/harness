@@ -64,6 +64,7 @@ import { createPtcToolGateway } from "../sandbox/ptc-gateway.js";
 import { createQuickJsSandboxRuntime } from "../sandbox/runtime.js";
 import { createInterpreter } from "../sandbox/tools.js";
 import { createWorkflowInstrumentation, type StateModels } from "../workflow/middleware.js";
+import { claudePromptCacheMiddleware } from "../workflow/prompt-cache.js";
 import { resolveCodeScript, workflowPaths } from "../workflow/paths.js";
 import { renderWorkflowPrompt, stripHtmlComments } from "../workflow/render-prompt.js";
 import { describeMachineTopology } from "../workflow/session-artifacts.js";
@@ -604,6 +605,9 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     // Inside the workflow's own, so a governed read is decided before either acts.
     ...fileReadMiddleware(ctx),
     ...(params.middleware ?? []),
+    // After the host's, so its markers land on the request as sent and on the state's model;
+    // the static prefix is the first system block, the volatile block follows it.
+    claudePromptCacheMiddleware("first"),
     // Last: around the state's own model call and nothing else.
     instrumentation.modelCallMiddleware,
   ];

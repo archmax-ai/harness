@@ -81,10 +81,10 @@ local time follow when that zone is not UTC. Two things there are deliberate:
   on every call and cost the cache of every layer behind it.
 - **A ten-minute bucket.** "Volatile" has a price of its own. The provider's
   cache key is a *prefix*, and the session's messages are cached behind it:
-  LangChain's Anthropic and Bedrock caching middlewares, and LiteLLM's
-  `enable_anthropic_prompt_caching`, put a breakpoint on the last message. So a
-  system block that differs between two calls re-prices the whole transcript
-  behind it, not just its own ~40 tokens.
+  the harness, LangChain's Anthropic and Bedrock caching middlewares, and
+  LiteLLM's `enable_anthropic_prompt_caching` all put a breakpoint on the last
+  message. So a system block that differs between two calls re-prices the whole
+  transcript behind it, not just its own ~40 tokens.
 
   Quantising the clock makes the line byte-identical across every model call of a
   turn shorter than the bucket. It usually holds across two turns as well, close
@@ -206,21 +206,27 @@ token counts, per turn, with `costUsd` when pricing is configured. See
 
 ## Prompt caching
 
-Caching is the provider's and the endpoint's job: the harness places no cache
-markers. What it does is keep the prompt cacheable. The system message is two
-content blocks. The **static** block (persona, platform prompt, rendered workflow
-header, upstream guidance) is byte-identical for the whole session. The
-**volatile** block holds the active state's section and the clock.
+Every model call is cached where the model has a cache to use, with nothing to configure. The
+harness keeps the prompt cacheable: the system message is two content blocks. The **static**
+block (persona, platform prompt, rendered workflow header, upstream guidance) is byte-identical
+for the whole session. The **volatile** block holds the active state's section and the clock.
 
 | Model | Who caches |
 | --- | --- |
 | OpenAI, DeepSeek, Gemini | The provider, by prefix, on its own. The stable prefix already serves it. |
-| Claude behind LiteLLM | LiteLLM's `enable_anthropic_prompt_caching` (see [Behind LiteLLM](/reference/configuration/#behind-litellm)). It marks the system message's last block and the latest message. |
+| Claude behind an OpenAI-compatible endpoint (LiteLLM, OpenRouter), over chat completions | The harness. It marks the static block, the call's last message and the message that opened the turn with Anthropic's `cache_control` (5-minute lifetime). |
+| Claude behind LiteLLM, over the Responses API | LiteLLM's `enable_anthropic_prompt_caching` (see [Behind LiteLLM](/reference/configuration/#behind-litellm)). LangChain drops `cache_control` from a Responses request, so the harness marks nothing there. |
 | `ChatAnthropic`, `ChatBedrockConverse` passed to `createAgent` | LangChain's caching middleware, which `createDeepAgent` installs for these two clients (5-minute lifetime). |
 
-On Claude both of those mark the last system block, which is the volatile block.
-Calls within one state, where it holds still, read the cache; the first call after
-it changes writes the system prefix and the messages again.
+Over chat completions the harness sends every user and tool message as content blocks, so a
+message is sent the same way whether a call marks it or not. A host's middleware that marks a
+request itself keeps its own markers: the harness adds none to a request that already carries
+`cache_control`.
+
+The harness's marker on the static block keeps the tools and that block cached when the
+volatile block changes. The others mark the last system block, which is the volatile block:
+calls within one state, where it holds still, read the cache, and the first call after it
+changes writes the system prefix and the messages again.
 
 To confirm caching works, watch `cacheReadTokens` on the `model-usage` events: it
 rises from the second call of a turn on. If it stays at zero, nothing is cached.

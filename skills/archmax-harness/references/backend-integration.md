@@ -103,8 +103,11 @@ The model calls the Responses API, and LangChain sends each call's reasoning bac
 next. `ARCHMAX_REASONING_EFFORT` sets the effort (`low`, `medium`, `high`).
 `ARCHMAX_API_MODE=chat` switches to chat completions for an endpoint without
 `/v1/responses`; the reasoning is then not kept, and assembly warns when an effort is set.
-The harness places no cache markers: caching is the endpoint's job (behind LiteLLM, its
-`enable_anthropic_prompt_caching` for Claude).
+Over chat completions the harness caches Claude behind an OpenAI-compatible endpoint itself,
+with Anthropic's `cache_control` markers, unless the host's middleware already marked the
+request. LangChain drops those markers on the Responses API, so there the endpoint caches
+Claude (behind LiteLLM, its `enable_anthropic_prompt_caching`). Deep Agents caches a
+`ChatAnthropic` or `ChatBedrockConverse` with LangChain's own middleware.
 
 Pass `model` to use your own instance; it then outranks every model id a spec declares.
 Pass `modelFactory` instead to honour those ids, and to put grader states on their own
