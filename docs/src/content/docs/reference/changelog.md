@@ -9,6 +9,21 @@ Newest first. Each section says what changed and links to the guide that describ
 as it is today; the guides themselves describe only the present. Every release also has
 [GitHub release notes](https://github.com/archmax-ai/harness/releases) listing its pull requests.
 
+## 2.9.0
+
+Claude behind an OpenAI-compatible endpoint is cached again, with nothing to configure.
+
+- **The harness marks Claude's calls over chat completions.** For a `ChatOpenAI` serving a
+  Claude model id (behind LiteLLM, OpenRouter or another gateway) with `ARCHMAX_API_MODE=chat`,
+  every model call carries Anthropic's `cache_control` on the static system block, on its last
+  message and on the message that opened the turn, at a 5-minute lifetime. User and tool
+  messages are sent as content blocks. A request a host's middleware already marked keeps its
+  own markers. On the Responses API LangChain drops the markers, so nothing is marked there and
+  the endpoint caches Claude as before (behind LiteLLM, `enable_anthropic_prompt_caching`).
+  `ChatAnthropic` and `ChatBedrockConverse` stay with Deep Agents' own caching. There is still no
+  setting: no `promptCache`, `settings.prompt_cache` or `ARCHMAX_PROMPT_CACHE*`. See
+  [prompt caching](/guides/token-efficiency/#prompt-caching).
+
 ## 2.8.0
 
 The agent can see the whole workflow, if the workflow asks for it.

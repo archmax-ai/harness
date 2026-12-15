@@ -83,9 +83,12 @@ and DeepSeek too. LiteLLM returns a model's reasoning (Claude's thinking blocks
 included) as a reasoning item, and LangChain sends that item back unchanged on
 the next call. Nothing in the harness handles reasoning.
 
-Prompt caching is the endpoint's job; the harness places no cache markers.
-OpenAI and DeepSeek cache on their own. For Claude, turn on LiteLLM's
-`enable_anthropic_prompt_caching`:
+OpenAI and DeepSeek cache on their own. Over chat completions
+(`ARCHMAX_API_MODE=chat`) the harness caches Claude itself, with Anthropic's
+`cache_control` markers, which LiteLLM passes on to every Claude provider (see
+[prompt caching](/guides/token-efficiency/#prompt-caching)). LangChain drops those
+markers from a Responses API request, so on the default API turn on LiteLLM's
+`enable_anthropic_prompt_caching` for Claude:
 
 ```yaml
 litellm_settings:
@@ -93,8 +96,8 @@ litellm_settings:
 ```
 
 It marks the system prompt and the latest message on Claude served by
-`anthropic/`, `bedrock/`, `vertex_ai/` or `azure_ai/`, on the Responses API and
-chat completions alike. Claude through another provider, such as `openrouter/`,
+`anthropic/`, `bedrock/`, `vertex_ai/` or `azure_ai/`. On chat completions it
+stands down for a request that carries the harness's own markers. Claude through another provider, such as `openrouter/`,
 is not covered: set the same two points on that model instead.
 
 ```yaml

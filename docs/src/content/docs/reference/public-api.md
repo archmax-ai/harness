@@ -1168,8 +1168,9 @@ leaves that rendering alone. The static prefix holds nothing of the graph's
 position: the active state's instructions, edges and markers arrive per turn.
 `task` is withheld in every state.
 
-There is no caching option: the harness places no cache markers, and caching is
-the endpoint's job (see [prompt caching](/guides/token-efficiency/#prompt-caching)).
+There is no caching option: every call is cached where the model has a cache to
+use. Over chat completions the harness marks Claude behind an OpenAI-compatible
+endpoint itself (see [prompt caching](/guides/token-efficiency/#prompt-caching)).
 
 - **`pricing`** supplies USD-per-1M-token rates so `costUsd` appears on usage
   events, in session artifacts, and in the CLI footer. An unpriced model reports

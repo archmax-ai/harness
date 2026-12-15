@@ -48,9 +48,9 @@ The model calls the endpoint's Responses API, and LangChain sends each call's re
 the next one, so a reasoning model keeps its reasoning across tool calls, states and parks.
 `ARCHMAX_REASONING_EFFORT` sets how hard it thinks. For an endpoint without `/v1/responses`,
 `ARCHMAX_API_MODE=chat` switches to chat completions, where the reasoning is not kept. A
-[LiteLLM](https://docs.litellm.ai/) proxy serves the Responses API for every provider it knows;
-turn on its `enable_anthropic_prompt_caching` to cache Claude, since the harness places no cache
-markers of its own.
+[LiteLLM](https://docs.litellm.ai/) proxy serves the Responses API for every provider it knows.
+Over chat completions the harness caches Claude itself; on the Responses API, where LangChain
+drops cache markers, turn on LiteLLM's `enable_anthropic_prompt_caching` to cache Claude.
 
 See [configuration](https://harness.archmax.ai/reference/configuration/) for
 every variable.

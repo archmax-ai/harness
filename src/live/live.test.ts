@@ -183,7 +183,7 @@ describe.skipIf(MODELS.length === 0)("live models", () => {
         const read = calls.slice(1).reduce((sum, call) => sum + (call.cacheReadTokens ?? 0), 0);
         if (read === 0) {
           ctx.skip(
-            `${model} read no cached tokens: turn on LiteLLM's \`enable_anthropic_prompt_caching\` ` +
+            `${model} read no cached tokens: on the Responses API, turn on LiteLLM's \`enable_anthropic_prompt_caching\` ` +
               "(or `cache_control_injection_points` on a provider it skips, such as openrouter/), and check the prompt is past the model's cache minimum",
           );
         }
