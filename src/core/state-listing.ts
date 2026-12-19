@@ -28,7 +28,7 @@ export function redactStateListing(
   if (mounts.governed.length > 0 || machine.workflowForbiddenMounts().length > 0) {
     out = redactHiddenMounts(
       out,
-      { enabled: machine.enabledMounts(state, mounts.governed), forbidden: machine.forbiddenMounts(state) },
+      { enabled: machine.enabledMounts(state, mounts), forbidden: machine.forbiddenMounts(state) },
       mounts,
     );
   }

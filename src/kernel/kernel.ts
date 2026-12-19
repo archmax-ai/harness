@@ -33,6 +33,7 @@ import type { VariableStore } from "../machine/variables.js";
 import { canonicalizeRelPath, pathFormProblem } from "../core/workspace.js";
 import {
   classifyWorkspacePath,
+  isAuthoringMount,
   mountNameOf,
   SESSION_INTERNAL_DIRS,
   SESSION_OFFLOAD_DIRS,
@@ -527,14 +528,18 @@ function runtimeMountVerdict(action: ToolCallAction, path: DeclaredPath, api: Ru
       warn: true,
     };
   }
-  if (mounts.governed.includes(name) && !api.machine.workflowGrantedMounts(mounts.governed).includes(name)) {
+  const authoring = isAuthoringMount(name, mounts);
+  if (mounts.governed.includes(name) && !api.machine.workflowGrantedMounts(mounts).includes(name)) {
     return {
       decision: "block",
       ruleId: "mount.not-allowed",
-      reason:
-        `[workflow] BLOCKED: ${on} is under the mount '${name}', which no grant of this ` +
-        `workflow names. The runtime reaches a governed mount only where its workflow grants ` +
-        `it, in 'mounts.allow_always' or a state's 'mounts.allow'.`,
+      reason: authoring
+        ? `[workflow] BLOCKED: ${on} is under the authoring mount '${name}', which no state of ` +
+          `this workflow asks for. The runtime reaches the workspace an agent is authored in ` +
+          `only where a state of its workflow says 'authoring'.`
+        : `[workflow] BLOCKED: ${on} is under the mount '${name}', which no grant of this ` +
+          `workflow names. The runtime reaches a governed mount only where its workflow grants ` +
+          `it, in 'mounts.allow_always' or a state's 'mounts.allow'.`,
       warn: true,
     };
   }
@@ -542,10 +547,12 @@ function runtimeMountVerdict(action: ToolCallAction, path: DeclaredPath, api: Ru
   return {
     decision: "block",
     ruleId: "mount.read-only",
-    reason:
-      `[workflow] BLOCKED: ${on} targets the mount '${name}', which this workflow may read ` +
-      `but not write (no grant of it asks for 'access: read_write', or 'mounts.allow_always' ` +
-      `narrows it to 'access: read').`,
+    reason: authoring
+      ? `[workflow] BLOCKED: ${on} targets the authoring mount '${name}', which this workflow ` +
+        `may read but not write (no state of it says 'authoring: read_write').`
+      : `[workflow] BLOCKED: ${on} targets the mount '${name}', which this workflow may read ` +
+        `but not write (no grant of it asks for 'access: read_write', or 'mounts.allow_always' ` +
+        `narrows it to 'access: read').`,
     warn: true,
   };
 }
@@ -559,7 +566,8 @@ function mountVerdict(action: ToolCallAction, path: DeclaredPath, api: RuleApi):
   if (name == null) return null;
   const denial = api.machine.mountDenial(state, name);
   const governed = mounts.governed.includes(name);
-  const enabled = api.machine.enabledMounts(state, mounts.governed);
+  const authoring = isAuthoringMount(name, mounts);
+  const enabled = api.machine.enabledMounts(state, mounts);
   const reachable = !denial && (!governed || enabled.includes(name));
   if (reachable) {
     // Reachable, but perhaps read-only *here*: a grant may narrow a writable
@@ -568,9 +576,11 @@ function mountVerdict(action: ToolCallAction, path: DeclaredPath, api: RuleApi):
     // already refused a write into a mount the host serves read-only, so this
     // only ever fires on one the host declared writable.
     if (!MUTATING_ACCESSES.has(path.access) || api.machine.mountWritable(state, name, mounts)) return null;
-    const why = api.machine.mountNarrowedToRead(state, name)
-      ? "('access: read')"
-      : "(no grant of this workflow asks for 'access: read_write' on it)";
+    const why = authoring
+      ? "('authoring: read')"
+      : api.machine.mountNarrowedToRead(state, name)
+        ? "('access: read')"
+        : "(no grant of this workflow asks for 'access: read_write' on it)";
     return {
       decision: "block",
       ruleId: "mount.read-only",
@@ -601,7 +611,11 @@ function mountVerdict(action: ToolCallAction, path: DeclaredPath, api: RuleApi):
     ruleId: "mount.not-allowed",
     reason:
       `[workflow] BLOCKED: ${on} is under the mount '${name}', which state ` +
-      `'${state}' does not have. The path exists; this state was not given it. ` +
+      `'${state}' does not have. ` +
+      (authoring
+        ? `It holds the workspace this agent is authored in, and only a state whose spec says ` +
+          `'authoring' reaches it. `
+        : `The path exists; this state was not given it. `) +
       enabledHere,
     warn: true,
   };

@@ -170,7 +170,62 @@ Handing the authoring backend to a **writable** mount fails assembly with
 `AuthoringBackendExposedError`. A writable route onto that backend would let a session
 edit the machine that governs it, which no downstream rule could undo. A
 *read-only* mount may share the backend safely, because a mount key that starts
-with a plane prefix is refused at assembly anyway.
+with a plane prefix is refused at assembly anyway. So may a mount declared
+`authoring: true`, which only a state whose spec says `authoring: read_write`
+writes (see [below](#letting-a-state-work-on-the-workspace)).
+
+## Letting a state work on the workspace
+
+Some workflows exist to work on the agent itself: one reviews a workflow's
+spec, another rewrites `AGENTS.md` after reading how the last sessions went.
+Mounting `workflows/` would open it to every state, which is why that key is
+refused. Two declarations open it to the states that need it instead.
+
+The host serves the files under a key of its own and marks the mount:
+
+```ts
+const agent = await createAgent({
+  workflow: "improve-support",
+  workspace: {
+    rootDir,
+    mounts: {
+      ...defaultMounts(rootDir),
+      // A draft of the workspace: AGENTS.md, workflows/, skills/.
+      "/agent/": { backend: draftBackend, readOnly: false, authoring: true },
+    },
+  },
+});
+```
+
+The spec says which states reach it, and how:
+
+```yaml
+states:
+  inspect:
+    authoring: read          # reads agent/workflows/**, agent/AGENTS.md, agent/skills/**
+  improve:
+    authoring: read_write    # and edits them
+  report: {}                 # closed again
+```
+
+A state's own key is the whole of its access. A state without the key cannot
+see the mount, a state that says `read` cannot write it whatever another state
+says, and no `mounts` list opens it. See
+[`authoring`](/reference/machine-spec/#authoring-working-on-the-agents-own-workspace).
+
+Which backend you mount decides what a write does:
+
+- **A draft you apply later.** Sessions keep running on what the authoring
+  backend serves until you copy the draft over or publish it. This suits
+  anything that should be reviewed or tested first.
+- **The live files.** The next session loads the change. A session that is
+  already running keeps the spec it started with.
+
+The runtime's own read path does not move: specs, code-state scripts and cases
+still come from the authoring backend, and a path under `workflows/` at the
+workspace root is still refused. Serve a view that holds `AGENTS.md`,
+`workflows/` and `skills/` only, so the mount carries neither session folders
+nor a `.env`.
 
 ## What a script author sees
 

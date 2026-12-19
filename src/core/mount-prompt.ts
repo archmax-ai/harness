@@ -1,4 +1,4 @@
-import type { MountPrefixes } from "./zones.js";
+import { isAuthoringMount, type MountPrefixes } from "./zones.js";
 
 /**
  * The model-facing account of the governed mounts a state may reach — the mount
@@ -27,7 +27,9 @@ export const MOUNTS_SECTION_HEADING = "Mounts available in this state";
  * which a grant's `access: read` may have narrowed below the host's, and which
  * stays read-only where no grant of the workflow asks to write. A mount the
  * host declared unsearchable gets a browse-only note, so the model lists and
- * reads it rather than searching it; every other line is unchanged.
+ * reads it rather than searching it; every other line is unchanged. An
+ * authoring mount says what it holds, because its name is the host's and the
+ * model has to know these are the files its own agent is made of.
  */
 export function renderMountsSection(
   enabled: readonly string[],
@@ -49,7 +51,11 @@ export function renderMountsSection(
       ? " Browse only: list and read it directly. Searches from the root leave it out, " +
         "and a search addressed at it is answered by the mount itself."
       : "";
-    return `- **\`${address}\`** — ${posture}.${browse}`;
+    const holds = isAuthoringMount(name, mounts)
+      ? " It holds the workspace this agent is authored in: its `AGENTS.md`, workflows and " +
+        "skill bundles."
+      : "";
+    return `- **\`${address}\`** — ${posture}.${holds}${browse}`;
   });
   if (bullets.length === 0) return null;
   return [

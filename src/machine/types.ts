@@ -28,6 +28,7 @@ import type {
   workflowTestsConfigSchema,
   workflowSkillsConfigSchema,
   workflowMountsConfigSchema,
+  authoringAccessSchema,
   workflowToolsConfigSchema,
 } from "./spec-schema.js";
 
@@ -101,6 +102,13 @@ export type SkillsBlock = z.infer<typeof skillsBlockSchema>;
  * read it.
  */
 export type MountAccess = z.infer<typeof mountAccessSchema>;
+
+/**
+ * What a state may do with the workspace its agent is authored in, through the
+ * mounts the host declared `authoring`: `read`, or `read_write` where the host
+ * serves them writable. The state's own key is the whole of its access.
+ */
+export type AuthoringAccess = z.infer<typeof authoringAccessSchema>;
 
 /**
  * One entry of a mounts grant list: a bare mount name, taking the write posture

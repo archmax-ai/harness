@@ -159,6 +159,28 @@ describe("the plane cannot be mounted back in", () => {
     ).toThrow(AuthoringBackendExposedError);
   });
 
+  it("allows a writable authoring mount to share the authoring backend", () => {
+    // The one writable route onto it: closed in every state whose spec does not
+    // say `authoring`, and written only where one says `read_write`.
+    const shared = stubBackend();
+    const context = createWorkspaceContext({
+      rootDir: makeWorkspace(),
+      authoring: shared,
+      mounts: { "/agent/": { backend: shared, readOnly: false, authoring: true } },
+    });
+    expect(context.mountPrefixes.authoring).toEqual(["agent"]);
+    expect(context.mountPrefixes.governed).toEqual(["agent"]);
+  });
+
+  it("still refuses to mount the reserved prefix itself, authoring or not", () => {
+    expect(() =>
+      createWorkspaceContext({
+        rootDir: makeWorkspace(),
+        mounts: { "/workflows/": { backend: stubBackend(), authoring: true } },
+      }),
+    ).toThrow(/mount them under another key with 'authoring: true'/);
+  });
+
   it("allows a read-only mount to share the authoring backend", () => {
     // Safe, and common: a single authored tree serving both. The mount has no
     // route to `workflows/**` either, so nothing leaks through it.

@@ -9,6 +9,24 @@ Newest first. Each section says what changed and links to the guide that describ
 as it is today; the guides themselves describe only the present. Every release also has
 [GitHub release notes](https://github.com/archmax-ai/harness/releases) listing its pull requests.
 
+## 2.10.0
+
+A state can work on the workspace its agent is authored in.
+
+- **`authoring` on a state.** `authoring: read` lets a state read the agent's `AGENTS.md`,
+  workflows and skill bundles, and `authoring: read_write` lets it change them. A state without
+  the key reaches none of them, and a state's own key is the whole of its access: `read` never
+  writes, whatever another state says. See
+  [`authoring`](/reference/machine-spec/#authoring-working-on-the-agents-own-workspace).
+- **`authoring: true` on a mount.** A host serves those files under a key of its choosing by
+  marking the mount. Only a state's `authoring` key opens it, never a `mounts` list, and the
+  backend decides whether a write lands in a draft or in the live files. `validate` reports a key
+  with no such mount to open and a `mounts` grant that names one. See
+  [letting a state work on the workspace](/guides/authoring-plane/#letting-a-state-work-on-the-workspace).
+- `MountPrefixes` carries the names as `authoring`. `WorkflowMachine.enabledMounts`,
+  `workflowAlwaysMounts` and `workflowGrantedMounts` take the table's prefixes; a bare list of
+  governed names still works. New on the machine: `authoringAccess(state)`.
+
 ## 2.9.0
 
 Claude behind an OpenAI-compatible endpoint is cached again, with nothing to configure.

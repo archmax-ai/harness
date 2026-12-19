@@ -44,6 +44,8 @@ export {
   toolsBlockSchema,
   skillsBlockSchema,
   mountAccessSchema,
+  /** A state's `authoring` key: `read` or `read_write` on the host's authoring mounts. */
+  authoringAccessSchema,
   mountGrantEntrySchema,
   mountsBlockSchema,
   workflowMountsConfigSchema,
@@ -76,6 +78,7 @@ export type {
   ToolsBlock,
   SkillsBlock,
   MountAccess,
+  AuthoringAccess,
   MountGrantEntry,
   MountsBlock,
   WorkflowMountsConfig,
@@ -114,6 +117,8 @@ export {
   mountNameOf,
   /** The mount a glob can only ever match inside, or `null` when it is broader. */
   mountNameOfPattern,
+  /** Whether a mount name is one of a table's authoring mounts. */
+  isAuthoringMount,
 } from "../core/zones.js";
 
 // --- Slugs, triggers, variables --------------------------------------------------

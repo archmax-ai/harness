@@ -272,12 +272,15 @@ values or error text. The guide lists every attribute:
   `sessionIdRejection(id)` is the rule every ingress applies. Mint top-level ids without
   `~`, which separates a child session's number (`<parent>~<n>`).
 - **Mounts**: `workspace.mounts` is a route table, key → backend or
-  `{ backend, readOnly?, governed?, searchable? }`. `defaultMounts(rootDir)` is the
+  `{ backend, readOnly?, governed?, authoring?, searchable? }`. `defaultMounts(rootDir)` is the
   conventional table (`skills/`, `.platform/`, `AGENTS.md`), and
   `mountSubtree(backend, "skills")` rebases a backend. Mounts are read-only unless
   declared otherwise. `governed: true` hands the spec's `mounts` lists the decision of
-  which states reach a mount. A key over a session zone or `workflows/` throws
-  `MountCollisionError`. Pass the same table to `validateWorkflow({ mounts })` so that
+  which states reach a mount. `authoring: true` marks the mount that serves the
+  workspace itself (`AGENTS.md`, `workflows/`, `skills/`, under a key you choose): only a
+  state whose spec says `authoring: read` or `authoring: read_write` reaches it, and your
+  backend decides whether a write lands in a draft or in the live files. A key over a
+  session zone or `workflows/` throws `MountCollisionError`. Pass the same table to `validateWorkflow({ mounts })` so that
   validation checks the spec's mount names.
 - **Artifacts**: `agent.emitRunArtifacts(sessionId, trajectory)` writes `graph.json`,
   `graph.mmd`, `trajectory.json`, `trail.json`, `variables.json` (each variable with its

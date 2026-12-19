@@ -122,6 +122,20 @@ export const mountAccessSchema = z.enum(["read", "read_write"], {
 });
 
 /**
+ * What a state may do with the workspace its agent is authored in: `read` opens
+ * the host's authoring mounts for reading, `read_write` for writing too where
+ * the host serves them writable. Absent, the state reaches none of them.
+ *
+ * A state's key is the whole of its access. Nothing at the spec root grants it
+ * and no other state's key widens it, so a state that says `read` never writes
+ * there, and the states that can change the agent are the ones that say so.
+ */
+export const authoringAccessSchema = z.enum(["read", "read_write"], {
+  error: (issue) =>
+    `unknown authoring access '${String(issue.input)}' (expected 'read' or 'read_write')`,
+});
+
+/**
  * One entry of a mounts **grant** list: a bare mount name, taking the write
  * posture the host declared, or a mapping naming the access this level gives.
  * A `forbid` entry is a name only — a denial is total, so it has no access to
@@ -703,6 +717,7 @@ export const machineStateSchema = z
     tools: toolsBlockSchema.optional(),
     skills: skillsBlockSchema.optional(),
     mounts: mountsBlockSchema.optional(),
+    authoring: authoringAccessSchema.optional(),
     requires: z.array(variableName, { error: "must be a list of run-variable names" }).optional(),
     /** Variables this state owns: only it may write them, on any visit. */
     locks: z.array(variableName, { error: "must be a list of run-variable names" }).optional(),

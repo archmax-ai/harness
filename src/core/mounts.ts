@@ -37,6 +37,15 @@ import {
  * and whether it is governed; the spec owns which states enable it, and neither
  * is inferred from the other.
  *
+ * `authoring: true` says this mount serves the workspace the agent is authored
+ * in (its `AGENTS.md`, `workflows/` and `skills/`) to the states that work on
+ * it. It is governed, whatever `governed` says, and by a key of its own: a
+ * state reaches it only where its spec says `authoring: read` or
+ * `authoring: read_write`, and writes it only where the state says
+ * `read_write` and the host serves it writable. No `mounts` list opens it. Which
+ * backend it is, and so whether a write lands in a draft the host applies later
+ * or in the files sessions already run on, is the host's decision.
+ *
  * `searchable: false` says the runtime must never search this mount on its own
  * initiative: a root-wide `grep` or `glob` leaves it out, so a backend that
  * refuses searches (a remote folder a search would download) cannot fail every
@@ -50,6 +59,7 @@ export type MountSpec =
       backend: BackendProtocolV2;
       readOnly?: boolean;
       governed?: boolean;
+      authoring?: boolean;
       searchable?: boolean;
     };
 
@@ -62,8 +72,10 @@ export interface ResolvedMount {
   backend: BackendProtocolV2;
   readOnly: boolean;
   isDir: boolean;
-  /** Whether the spec's `mounts` lists decide which states may reach it. */
+  /** Whether the spec decides which states may reach it: its `mounts` lists, or `authoring` for an authoring mount. */
   governed: boolean;
+  /** Whether a state's `authoring` key, and nothing else, opens it. */
+  authoring: boolean;
   /** Whether a root-wide search may fan out into it (`true` unless declared otherwise). */
   searchable: boolean;
 }
@@ -89,7 +101,8 @@ export class MountCollisionError extends Error {
         ? `Mount '${key}' would serve the authoring plane to the agent. ` +
             `'${plane}/' holds ${describeAuthoringPrefix(plane)}; the runtime ` +
             `reads them through the authoring backend, and no agent tool may address them. ` +
-            `Configure them with the 'authoring' option instead of mounting them.`
+            `Configure them with the 'authoring' option instead of mounting them. To let a ` +
+            `state work on them, mount them under another key with 'authoring: true'.`
         : `Mount '${key}' collides with the run area '${top}/', which the ` +
             `session store owns at the workspace root. Mount it under a different key.`,
     );
@@ -124,17 +137,23 @@ function specParts(spec: MountSpec): {
   backend: BackendProtocolV2;
   readOnly: boolean;
   governed: boolean;
+  authoring: boolean;
   searchable: boolean;
 } {
   if (typeof spec === "object" && spec !== null && "backend" in spec) {
+    const authoring = spec.authoring ?? false;
     return {
       backend: spec.backend,
       readOnly: spec.readOnly ?? true,
-      governed: spec.governed ?? false,
+      // An authoring mount is closed by default like any governed mount; only
+      // the key that opens it differs, so `governed: false` beside it is not an
+      // opening.
+      governed: authoring || (spec.governed ?? false),
+      authoring,
       searchable: spec.searchable ?? true,
     };
   }
-  return { backend: spec, readOnly: true, governed: false, searchable: true };
+  return { backend: spec, readOnly: true, governed: false, authoring: false, searchable: true };
 }
 
 /**
@@ -158,7 +177,7 @@ export function resolveMounts(table: Record<string, MountSpec> = {}): {
     if (SESSION_AREA_SET.has(top) || isAuthoringPrefix(top)) {
       throw new MountCollisionError(key);
     }
-    const { backend, readOnly, governed, searchable } = specParts(spec);
+    const { backend, readOnly, governed, authoring, searchable } = specParts(spec);
     mounts.push({
       key,
       name,
@@ -166,6 +185,7 @@ export function resolveMounts(table: Record<string, MountSpec> = {}): {
       readOnly,
       isDir: key.endsWith("/"),
       governed,
+      authoring,
       searchable,
     });
   }
@@ -176,6 +196,7 @@ export function resolveMounts(table: Record<string, MountSpec> = {}): {
       files: mounts.filter((m) => !m.isDir).map((m) => m.name),
       writable: mounts.filter((m) => !m.readOnly).map((m) => m.name),
       governed: mounts.filter((m) => m.governed).map((m) => m.name),
+      authoring: mounts.filter((m) => m.authoring).map((m) => m.name),
       // Only a directory is ever searched as a tree, so the flag on a file
       // mount is recorded on the resolved mount but classifies nothing.
       unsearchable: mounts.filter((m) => m.isDir && !m.searchable).map((m) => m.name),

@@ -258,6 +258,8 @@ export { loadMachineSpec } from "./machine/load-spec.js";
 export type { MachineSpec, MachineState } from "./machine/types.js";
 /** The compiled machine, as `agent.workflow.machine` exposes it. */
 export { WorkflowMachine } from "./machine/machine.js";
+/** What the machine's mount readers resolve against: governed names, or a table's prefixes. */
+export type { GovernedMounts } from "./machine/machine.js";
 
 /** Statically validate a workflow scaffold — no model calls. */
 export { validateWorkflow } from "./validate/validate.js";

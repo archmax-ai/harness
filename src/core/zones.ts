@@ -38,6 +38,15 @@ export interface MountPrefixes {
    */
   readonly governed: readonly string[];
   /**
+   * Names of the governed mounts the host declared `authoring`: the workspace an
+   * agent is authored in (`AGENTS.md`, `workflows/`, `skills/`), served for the
+   * states that work on it. Every name here is also in {@link governed}, so it
+   * is closed by default everywhere a governed mount is. What differs is the
+   * key that opens it: a state's own `authoring`, never a `mounts` list (see
+   * `WorkflowMachine.authoringAccess`). Absent on a table that declares none.
+   */
+  readonly authoring?: readonly string[];
+  /**
    * Names of directory mounts the host declared `searchable: false`: the
    * runtime never searches them on its own initiative (a root-wide `grep` or
    * `glob` skips them), while a search addressed at one still reaches its
@@ -54,8 +63,14 @@ export const NO_MOUNTS: MountPrefixes = {
   files: [],
   writable: [],
   governed: [],
+  authoring: [],
   unsearchable: [],
 };
+
+/** Whether `name` is one of the table's authoring mounts. */
+export function isAuthoringMount(name: string, mounts: MountPrefixes): boolean {
+  return mounts.authoring?.includes(name) ?? false;
+}
 
 /**
  * Runtime-internal run areas: checkpoint records, observability artifacts, and

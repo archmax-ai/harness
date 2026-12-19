@@ -147,7 +147,7 @@ describe("mount composition", () => {
         backend: new FilesystemBackend({ rootDir: root, virtualMode: true }),
         sessionStore: createMemorySessionStore(),
       });
-      expect(ctx.mountPrefixes).toEqual({ dirs: [], files: [], writable: [], governed: [], unsearchable: [] });
+      expect(ctx.mountPrefixes).toEqual({ dirs: [], files: [], writable: [], governed: [], authoring: [], unsearchable: [] });
       await ctx.sessionZone.sessionScoped("t1", async () => {
         expect(await ctx.workspace.readText("skills/orders.json")).toBeNull();
       });

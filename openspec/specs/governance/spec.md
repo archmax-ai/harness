@@ -1222,8 +1222,10 @@ and a grant of another workflow in the same tree SHALL never count.
 A mount the host declares governed (`MountSpec.governed`) SHALL be reachable from a state only when
 that state enables it: the union of the state's `mounts.allow` and the root's `mounts.allow_always`,
 minus what `mounts.forbid_always` or the state's `mounts.forbid` names. An ungoverned mount SHALL be
-reachable in every state unless a `forbid` names it. One resolution
-(`WorkflowMachine.enabledMounts(state, governed)`) SHALL be the single answer every governed reader
+reachable in every state unless a `forbid` names it. An authoring mount SHALL be governed by the
+state's `authoring` key instead of these lists (see "An authoring mount is reachable only where the
+acting state's authoring key asks"). One resolution
+(`WorkflowMachine.enabledMounts(state, prefixes)`) SHALL be the single answer every governed reader
 consults: the kernel's mount rule, the middleware's listing redaction, prompt disclosure and
 `validate`.
 
@@ -1479,7 +1481,8 @@ file tool call on it resolves in the session's own folder, finds no authored con
 governance message, and the root listing shows no entry. A mount table declaring the prefix as a
 key SHALL fail assembly with `MountCollisionError` naming the prefix, what it holds and the
 `authoring` option; a writable mount served by the same backend as the authoring backend SHALL fail
-assembly with `AuthoringBackendExposedError`. A `script`- or `runtime`-origin call whose path
+assembly with `AuthoringBackendExposedError`, unless the mount is declared an authoring mount (see
+"An authoring mount is reachable only where the acting state's authoring key asks"). A `script`- or `runtime`-origin call whose path
 canonicalizes under the prefix SHALL be blocked with `zone.governance-plane`, naming the tool, path
 and prefix, in every state whatever it allows.
 
@@ -1538,3 +1541,58 @@ registry blocks every `archmax_run`, and no path under a workflow's `scripts/` i
 
 - **WHEN** the model calls `archmax_run` on `workflows/order-lookup/scripts/screen-request.js` or on `scratchpad/x.js`
 - **THEN** the call is blocked with `script.skill-only` and the file is never read
+
+### Requirement: An authoring mount is reachable only where the acting state's authoring key asks
+
+A mount the host declares an authoring mount (`MountSpec.authoring`) SHALL be reachable from a state
+only when that state's own spec carries `authoring: read` or `authoring: read_write`, and no
+`mounts.forbid_always` or state `mounts.forbid` names it. It SHALL be writable from a state only
+when the host serves it writable and that state's own key says `authoring: read_write`
+(`WorkflowMachine.mountWritable`). A `mounts` grant naming it SHALL open nothing, and no other
+state's key SHALL widen a state's access. `WorkflowMachine.enabledMounts` SHALL list a state's
+authoring mounts after the mounts its lists grant.
+
+In every other respect an authoring mount SHALL be decided as a governed mount is: the kernel SHALL
+block a call under one the active state does not have with `mount.not-allowed`, naming the
+`authoring` key as what opens it; a write from a state that says `authoring: read` SHALL be blocked
+with `mount.read-only`, naming that key; a write into one the host serves read-only SHALL stay
+`zone.read-only`; a denial SHALL be `mount.forbidden`; and listings SHALL carry no entry under one
+the state does not have. A write there SHALL still be checked against the state's `tools` rules. A
+grader's calls and a code state's script calls SHALL be decided on their own state's key.
+
+A call on runtime authority SHALL reach an authoring mount where some state of its workflow says
+`authoring`, and write it where some state says `authoring: read_write`
+(`WorkflowMachine.workflowGrantedMounts`, `workflowMountWritable`).
+
+The "Current state" block SHALL name an authoring mount the state reaches among its mounts, with
+the state's own posture and a note that it holds the workspace the agent is authored in.
+
+#### Scenario: Closed without the key
+
+- **WHEN** the table declares `agent` an authoring mount, state `report` carries no `authoring` key
+  and the model calls `read_file` on `agent/AGENTS.md`
+- **THEN** the call is blocked with `mount.not-allowed`, and the reason says a state whose spec says
+  `authoring` reaches it
+
+#### Scenario: Read does not write
+
+- **WHEN** state `inspect` says `authoring: read`, state `improve` says `authoring: read_write`, and
+  the model in `inspect` calls `write_file` on `agent/AGENTS.md`
+- **THEN** the call is blocked with `mount.read-only`, naming `authoring: read`
+
+#### Scenario: Read and write
+
+- **WHEN** state `improve` says `authoring: read_write`, the host serves `agent` writable and the
+  model calls `edit_file` on `agent/workflows/order-lookup/workflow.yaml`
+- **THEN** the call is allowed, subject to the state's `tools` rules
+
+#### Scenario: A mounts grant opens nothing
+
+- **WHEN** a state lists `agent` in `mounts.allow` with `access: read_write` and carries no
+  `authoring` key
+- **THEN** a read under `agent/` is blocked with `mount.not-allowed`
+
+#### Scenario: A denial beats the key
+
+- **WHEN** a state says `authoring: read_write` and its `mounts.forbid` names `agent`
+- **THEN** a read under `agent/` is blocked with `mount.forbidden`

@@ -330,7 +330,7 @@ export function createGovernance(ctx: GovernanceContext): Governance {
   const skillTable = skillPrefixes(skills);
   const skillSlugs = [...skills.keys()];
   const enabledSkillsIn = (state: string) => machine.enabledSkills(state, skillSlugs);
-  const enabledMountsIn = (state: string) => machine.enabledMounts(state, mountPrefixes.governed);
+  const enabledMountsIn = (state: string) => machine.enabledMounts(state, mountPrefixes);
 
   // Keyed by session id; a sub-run is its own session.
   const modelContexts = new Map<string, ModelContext>();

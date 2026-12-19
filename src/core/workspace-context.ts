@@ -79,17 +79,20 @@ export interface WorkspaceContextOptions {
 }
 
 /**
- * Thrown when the authoring backend is also served by a **writable** mount. A
- * writable route onto the authoring backend would let a session edit the machine
- * that governs it, which no downstream rule can undo — so it is refused at
- * assembly rather than diagnosed later.
+ * Thrown when the authoring backend is also served by a **writable** mount that
+ * is not an authoring mount. Such a route would let any state that sees the
+ * mount edit the machine that governs it, which no downstream rule can undo — so
+ * it is refused at assembly rather than diagnosed later. A mount declared
+ * `authoring: true` is the one writable route the authoring backend may take:
+ * it is closed in every state whose spec does not say `authoring`.
  */
 export class AuthoringBackendExposedError extends Error {
   constructor(readonly key: string) {
     super(
       `Mount '${key}' is writable and is served by the same backend as the authoring backend. ` +
-        `The authoring backend must not be agent-writable — mount a different backend, or declare ` +
-        `the mount read-only.`,
+        `The authoring backend must not be agent-writable — mount a different backend, declare ` +
+        `the mount read-only, or declare it 'authoring: true' so only a state whose spec says ` +
+        `'authoring: read_write' writes it.`,
     );
     this.name = "AuthoringBackendExposedError";
   }
@@ -274,7 +277,7 @@ export function createWorkspaceContext(
     options.backend ??
     new FilesystemBackend({ rootDir: rootFor("authoring"), virtualMode: true });
   for (const mount of mounts) {
-    if (!mount.readOnly && mount.backend === authoringBackend) {
+    if (!mount.readOnly && !mount.authoring && mount.backend === authoringBackend) {
       throw new AuthoringBackendExposedError(mount.key);
     }
   }
