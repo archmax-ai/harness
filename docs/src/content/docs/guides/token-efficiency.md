@@ -262,6 +262,21 @@ per model call, carrying:
 have the part billed at the full input rate, which is the figure the table at the
 end of this page carries.
 
+On a cached Claude session that part is close to zero. Every call marks its last message for
+the cache, so almost every input token is either read from the cache or written to it, and only
+the few after the last mark are billed at the full input rate. Anthropic's own usage reports the
+same split.
+
+The cache counts are read wherever the endpoint put them. LangChain maps the common ones into
+`usage_metadata`; a gateway's own key is read from the raw usage the answer carries:
+OpenRouter's `prompt_tokens_details.cache_write_tokens`, LiteLLM's
+`prompt_tokens_details.cache_creation_tokens` and `cache_creation_input_tokens`, and the
+Responses API's `input_tokens_details`.
+
+An answer that reports no tokens has no `costUsd`, priced or not. Every call sends a prompt, so
+an answer counting none reported nothing: typically an endpoint that leaves usage out of its
+stream. Its event carries zero counts, so the call is still seen, and nothing claims it was free.
+
 ### Which calls are reported
 
 Every model call LangChain makes during a session's turn, whoever makes it.

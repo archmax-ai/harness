@@ -126,6 +126,66 @@ describe("extractUsage", () => {
     );
   });
 
+  it.each([
+    ["LiteLLM's prompt_tokens_details.cache_creation_tokens", { cache_creation_tokens: 400 }, {}],
+    ["LiteLLM's top-level cache_creation_input_tokens", {}, { cache_creation_input_tokens: 400 }],
+    ["OpenRouter's prompt_tokens_details.cache_write_tokens", { cache_write_tokens: 400 }, {}],
+  ])("reads a cache write only the raw usage carries: %s", (_, promptDetails, topLevel) => {
+    // ChatOpenAI maps `cached_tokens` and `cache_write_tokens` into `usage_metadata` on one of
+    // its stream paths only, and LiteLLM's names never: the raw usage is on the message too.
+    const message = new AIMessage({
+      content: "hi",
+      usage_metadata: {
+        input_tokens: 12_500,
+        output_tokens: 90,
+        total_tokens: 12_590,
+        input_token_details: { cache_read: 11_000 },
+      },
+      response_metadata: {
+        usage: {
+          prompt_tokens: 12_500,
+          completion_tokens: 90,
+          total_tokens: 12_590,
+          prompt_tokens_details: { cached_tokens: 11_000, ...promptDetails },
+          ...topLevel,
+        },
+      },
+    });
+    expect(extractUsage(message)?.usage).toEqual({
+      inputTokens: 12_500,
+      outputTokens: 90,
+      cacheReadTokens: 11_000,
+      cacheCreationTokens: 400,
+    });
+    // 1,100 at the input rate, 11,000 at the cache-read rate, 400 at the cache-write rate.
+    expect(computeCostUsd(extractUsage(message)!.usage, PRICING["claude-sonnet"])).toBeCloseTo(
+      (1_100 * 3 + 11_000 * 0.3 + 400 * 3.75 + 90 * 15) / 1_000_000,
+      9,
+    );
+  });
+
+  it("reads the Responses API raw shape as inclusive, its cached share inside input_tokens", () => {
+    const message = new AIMessage({
+      content: "hi",
+      response_metadata: {
+        model: "gpt-5",
+        usage: {
+          input_tokens: 900,
+          output_tokens: 20,
+          total_tokens: 920,
+          input_tokens_details: { cached_tokens: 512 },
+        },
+      },
+    });
+    // Not Anthropic's disjoint shape, although it too names its input count `input_tokens`.
+    expect(extractUsage(message)?.usage).toEqual({
+      inputTokens: 900,
+      outputTokens: 20,
+      cacheReadTokens: 512,
+      cacheCreationTokens: 0,
+    });
+  });
+
   it("treats a provider that reports no cache detail as zeros, not a failure", () => {
     const message = new AIMessage({
       content: "hi",
@@ -207,10 +267,23 @@ describe("pricing and cost", () => {
   });
 
   it("omits cost when the model is unpriced, rather than reporting zero", () => {
-    expect(computeCostUsd(emptyUsage(), undefined)).toBeUndefined();
-    expect(computeCostUsd(emptyUsage(), {})).toBeUndefined();
-    expect(summarizeUsage(emptyUsage(), PRICING, "gpt-5").costUsd).toBe(0);
-    expect(summarizeUsage(emptyUsage(), undefined, "gpt-5").costUsd).toBeUndefined();
+    const usage = { inputTokens: 10, outputTokens: 2, cacheReadTokens: 0, cacheCreationTokens: 0 };
+    expect(computeCostUsd(usage, undefined)).toBeUndefined();
+    expect(computeCostUsd(usage, {})).toBeUndefined();
+    expect(summarizeUsage(usage, undefined, "gpt-5").costUsd).toBeUndefined();
+  });
+
+  it("prices no call that reported no tokens, rather than calling it free", () => {
+    // What LangChain leaves on a streamed answer whose endpoint sent no usage in its stream.
+    const unreported = extractUsage(
+      new AIMessage({
+        content: "hi",
+        usage_metadata: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+      }),
+    );
+    expect(unreported?.usage).toEqual(emptyUsage());
+    expect(computeCostUsd(unreported!.usage, PRICING.default)).toBeUndefined();
+    expect(summarizeUsage(emptyUsage(), PRICING, "gpt-5")).not.toHaveProperty("costUsd");
   });
 
   it("keeps sub-cent costs visible", () => {
