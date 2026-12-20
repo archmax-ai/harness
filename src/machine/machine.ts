@@ -1,6 +1,6 @@
 import { createWorkflowEventEmitter, type WorkflowEventHandler } from "../core/events.js";
 import type { Workspace } from "../core/workspace.js";
-import { isAuthoringMount, type MountPrefixes } from "../core/zones.js";
+import { grantableMounts, isAuthoringMount, type MountPrefixes } from "../core/zones.js";
 import { computeSpecHash } from "../workflow/snapshot.js";
 import {
   argsSatisfy,
@@ -50,10 +50,15 @@ export { DEFAULT_TOOLS, STATE_TYPE_TOOLS, TASK_TOOL };
  * here — and reading one as empty keeps every resolver total instead of throwing
  * mid-diagnostic.
  */
+function list<T>(value: T[] | undefined): T[] {
+  return Array.isArray(value) ? value : [];
+}
+
 /**
  * The mount names governance resolves against: a table's governed names and,
- * among them, its authoring mounts. A bare list is the governed names of a
- * table that declares no authoring mount.
+ * among them, its authoring mounts. Pass the table's prefixes. A bare list is
+ * the governed names of a table that declares no authoring mount: it cannot
+ * tell an authoring mount from one a `mounts` list opens.
  */
 export type GovernedMounts = readonly string[] | Pick<MountPrefixes, "governed" | "authoring">;
 
@@ -66,12 +71,8 @@ function governedNames(mounts: GovernedMounts): {
   grantable: ReadonlySet<string>;
   authoring: readonly string[];
 } {
-  const { governed, authoring = [] } = "governed" in mounts ? mounts : { governed: mounts };
-  return { grantable: new Set(governed.filter((name) => !authoring.includes(name))), authoring };
-}
-
-function list<T>(value: T[] | undefined): T[] {
-  return Array.isArray(value) ? value : [];
+  const prefixes = "governed" in mounts ? mounts : { governed: mounts };
+  return { grantable: new Set(grantableMounts(prefixes)), authoring: prefixes.authoring ?? [] };
 }
 
 /**
@@ -384,14 +385,6 @@ export class WorkflowMachine {
     return access === "read" || access === "read_write" ? access : undefined;
   }
 
-  /** Whether some state of this spec asks for the workspace: at all, or (`write`) to write it. */
-  private authoringRequested(write = false): boolean {
-    return Object.keys(this.spec.states).some((state) => {
-      const access = this.authoringAccess(state);
-      return write ? access === "read_write" : access !== undefined;
-    });
-  }
-
   // --- Mounts ---------------------------------------------------------------------
 
   /**
@@ -471,6 +464,19 @@ export class WorkflowMachine {
   }
 
   /**
+   * Whether `state` reaches the mount `name` at all: no denial names it, and a
+   * governed mount, an authoring one included, is among those the state
+   * enables. The one answer the kernel's mount rule and the check on an
+   * advance's evidence share.
+   */
+  mountReachable(state: string, name: string, mounts: MountPrefixes): boolean {
+    if (this.mountDenial(state, name)) return false;
+    // Closed by default for either kind, whatever a hand-built table lists as governed.
+    const closed = isAuthoringMount(name, mounts) || mounts.governed.includes(name);
+    return !closed || this.enabledMounts(state, mounts).includes(name);
+  }
+
+  /**
    * Whether writes to `name` are permitted while `state` is active — the second
    * half of a mount grant, beside which states may see it at all.
    *
@@ -536,18 +542,16 @@ export class WorkflowMachine {
    * surface, so no state's `allow` or `forbid` narrows it, but never outside its
    * own workflow's grants: a governed mount only another workflow in the tree
    * grants stays out of reach, though one table serves both.
-   * Declaration order, `allow_always` first, then each state in spec order;
-   * the table's authoring mounts follow where some state of this workflow says
-   * `authoring`.
+   * Declaration order, `allow_always` first, then each state in spec order.
+   *
+   * An authoring mount is never among them: no grant names it, and its key is
+   * a state's own, so nothing about it is decided workflow-wide.
    */
   workflowGrantedMounts(governed: GovernedMounts): string[] {
-    const { grantable, authoring } = governedNames(governed);
+    const { grantable } = governedNames(governed);
     const denied = new Set(this.workflowForbiddenMounts());
     const names = new Set(this.everyMountGrant().map((grant) => grant.mount));
-    const authored = this.authoringRequested() ? authoring : [];
-    return [...[...names].filter((name) => grantable.has(name)), ...authored].filter(
-      (name) => !denied.has(name),
-    );
+    return [...names].filter((name) => grantable.has(name) && !denied.has(name));
   }
 
   /**
@@ -556,12 +560,11 @@ export class WorkflowMachine {
    * of this workflow asking `read_write`; only a workflow-wide `access: read` (in
    * `mounts.allow_always`) narrows it, since a state's narrowing is that state's
    * surface. An ungoverned mount takes the host's posture unless the workflow
-   * narrows it. An authoring mount is written where some state of this workflow
-   * says `authoring: read_write`.
+   * narrows it. An authoring mount has no workflow-wide posture: only a state
+   * whose own key says `authoring: read_write` writes it ({@link mountWritable}).
    */
   workflowMountWritable(name: string, mounts: MountPrefixes): boolean {
-    if (!mounts.writable.includes(name)) return false;
-    if (isAuthoringMount(name, mounts)) return this.authoringRequested(true);
+    if (!mounts.writable.includes(name) || isAuthoringMount(name, mounts)) return false;
     const narrowed = normalizeMountGrants(this.spec.mounts?.allow_always).some(
       (grant) => grant.mount === name && grant.access === "read",
     );

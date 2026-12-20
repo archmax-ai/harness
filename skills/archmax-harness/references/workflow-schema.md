@@ -560,13 +560,19 @@ states:
   `<mount>/AGENTS.md`), never at `workflows/` in the root, which stays closed.
 - No `mounts` list opens an authoring mount, and a grant naming one is a validate error.
   `mounts.forbid` and `forbid_always` still take it away.
-- A write there passes the state's `tools` rules like any other path, so a `tools.allow`
-  entry can limit a state to one workflow's files.
-- What a write does is the host's decision: it lands in whatever the mount serves, a
-  draft the host applies later or the live files. A running session keeps the spec it
-  started with.
-- Validate warns when the key opens nothing (the host's table has no authoring mount, or
-  a denial names it) and when `read_write` meets a mount the host serves read-only.
+- A write there passes the state's `tools` rules like any other path. A `paths` entry
+  narrows only the tool it names: to hold a state to one workflow's files, scope every
+  writing tool it has (`write_file`, `edit_file`, `move_file`, `copy_file`,
+  `remove_file`) or forbid the ones it does not need.
+- A `file` value and an advance's evidence name a path there only in a state whose own
+  key reads it. Another state's key does not help.
+- What a write does is the host's decision: it lands in whatever the mount serves. A
+  draft the host applies later leaves the session on what it started with. Live files
+  change at once, for the writing session too: its next turn loads the edited
+  `workflow.yaml`, and a code state runs the edited script.
+- Validate warns when the key opens nothing (a human state, a table with no authoring
+  mount, a denial that names it) and when `read_write` meets a mount the host serves
+  read-only.
 
 ## Moving, parking and failing
 

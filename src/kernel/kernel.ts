@@ -494,6 +494,10 @@ function skillVerdict(
  * authority, so it is decided on its **workflow**'s grants instead of the
  * state's ({@link runtimeMountVerdict}): outside the state's surface, never
  * outside the workflow's.
+ *
+ * An **authoring** mount (`MountSpec.authoring`) is governed by a key of its
+ * own: reachable only in a state whose spec says `authoring`, written only
+ * where that key says `read_write`, on either authority. No grant opens it.
  */
 const mountRule: GovernanceRule = (action, api) => {
   if (action.kind !== "tool-call") return null;
@@ -512,12 +516,20 @@ const mountRule: GovernanceRule = (action, api) => {
  * its own workflow names it, in any state, and writes it only where the
  * workflow asks to. The workflow's own `mounts.forbid_always` binds it; a state's
  * `mounts.allow`, `mounts.forbid` and `access: read` do not.
+ *
+ * An **authoring** mount is the exception: no grant names it, so the call is
+ * held to the state it is made for ({@link mountVerdict}). A `file` value
+ * names a path there only in a state whose own `authoring` key reads it.
  */
 function runtimeMountVerdict(action: ToolCallAction, path: DeclaredPath, api: RuleApi): Verdict | null {
   const mounts = api.mountPrefixes ?? NO_MOUNTS;
   const on = subject(action, path, api);
   const name = mountNameOf(normalizeZonePath(path.path), mounts);
   if (name == null) return null;
+  // An authoring mount has no workflow-wide grant to decide on: a state's own
+  // `authoring` key is the whole of its access, so what the runtime does for a
+  // state there is decided as that state's own call is.
+  if (isAuthoringMount(name, mounts)) return mountVerdict(action, path, api);
   if (api.machine.workflowForbiddenMounts().includes(name)) {
     return {
       decision: "block",
@@ -528,18 +540,14 @@ function runtimeMountVerdict(action: ToolCallAction, path: DeclaredPath, api: Ru
       warn: true,
     };
   }
-  const authoring = isAuthoringMount(name, mounts);
   if (mounts.governed.includes(name) && !api.machine.workflowGrantedMounts(mounts).includes(name)) {
     return {
       decision: "block",
       ruleId: "mount.not-allowed",
-      reason: authoring
-        ? `[workflow] BLOCKED: ${on} is under the authoring mount '${name}', which no state of ` +
-          `this workflow asks for. The runtime reaches the workspace an agent is authored in ` +
-          `only where a state of its workflow says 'authoring'.`
-        : `[workflow] BLOCKED: ${on} is under the mount '${name}', which no grant of this ` +
-          `workflow names. The runtime reaches a governed mount only where its workflow grants ` +
-          `it, in 'mounts.allow_always' or a state's 'mounts.allow'.`,
+      reason:
+        `[workflow] BLOCKED: ${on} is under the mount '${name}', which no grant of this ` +
+        `workflow names. The runtime reaches a governed mount only where its workflow grants ` +
+        `it, in 'mounts.allow_always' or a state's 'mounts.allow'.`,
       warn: true,
     };
   }
@@ -547,12 +555,10 @@ function runtimeMountVerdict(action: ToolCallAction, path: DeclaredPath, api: Ru
   return {
     decision: "block",
     ruleId: "mount.read-only",
-    reason: authoring
-      ? `[workflow] BLOCKED: ${on} targets the authoring mount '${name}', which this workflow ` +
-        `may read but not write (no state of it says 'authoring: read_write').`
-      : `[workflow] BLOCKED: ${on} targets the mount '${name}', which this workflow may read ` +
-        `but not write (no grant of it asks for 'access: read_write', or 'mounts.allow_always' ` +
-        `narrows it to 'access: read').`,
+    reason:
+      `[workflow] BLOCKED: ${on} targets the mount '${name}', which this workflow may read ` +
+      `but not write (no grant of it asks for 'access: read_write', or 'mounts.allow_always' ` +
+      `narrows it to 'access: read').`,
     warn: true,
   };
 }
@@ -564,12 +570,8 @@ function mountVerdict(action: ToolCallAction, path: DeclaredPath, api: RuleApi):
   const on = subject(action, path, api);
   const name = mountNameOf(normalizeZonePath(path.path), mounts);
   if (name == null) return null;
-  const denial = api.machine.mountDenial(state, name);
-  const governed = mounts.governed.includes(name);
   const authoring = isAuthoringMount(name, mounts);
-  const enabled = api.machine.enabledMounts(state, mounts);
-  const reachable = !denial && (!governed || enabled.includes(name));
-  if (reachable) {
+  if (api.machine.mountReachable(state, name, mounts)) {
     // Reachable, but perhaps read-only *here*: a grant may narrow a writable
     // mount to reads without hiding it, and a governed mount is written only
     // where a grant of this workflow asks to write it. The zone rule has
@@ -591,6 +593,8 @@ function mountVerdict(action: ToolCallAction, path: DeclaredPath, api: RuleApi):
       warn: true,
     };
   }
+  const denial = api.machine.mountDenial(state, name);
+  const enabled = api.machine.enabledMounts(state, mounts);
   const enabledHere =
     enabled.length > 0
       ? `Mounts available here: ${enabled.join(", ")}.`

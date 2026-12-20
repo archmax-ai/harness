@@ -43,6 +43,20 @@ listing redaction, the kernel's closed-by-default rule) hides this one without a
 `authoringAccess(state)` is set and drops them from what `mounts` lists can grant, and
 `mountWritable` answers from the state's key alone.
 
+**Runtime authority follows the state too.** A call the runtime makes for a state (the read
+behind a `file` value, the copy of a child's `file` return) is decided workflow-wide for a
+governed mount: outside the state's surface, never outside its workflow's grants. An authoring
+mount has no workflow-wide grant to decide on, and deciding on "some state says `authoring`"
+would let a state without the key hand on a file of the workspace because another state, even
+one never entered, carries it. So the kernel holds such a call to the state it is made for,
+with the verdict that state's own call gets. `workflowGrantedMounts` never names an authoring
+mount.
+
+**Evidence is held to the attaching state's mounts.** An advance's `evidence` was checked by
+zone alone, so a state could put a file from a mount it does not have in front of an approver.
+The check now asks `WorkflowMachine.mountReachable`, the answer the kernel's mount rule uses,
+for every mount kind: the documented rule was already "a path the agent can read".
+
 **The consumer chooses the key.** A fixed root name would have saved the `MountPrefixes.authoring`
 list, but a host that already shows the agent's files under a path of its own to other tools needs
 the same path here.
@@ -56,9 +70,10 @@ document says, which is the case `validate` already treats as an error for an un
 
 ## Risks / Trade-offs
 
-- A host serves the live files, and a state with `read_write` changes what the next session
-  loads. → The host chooses the backend; the guide recommends a draft for anything that should be
-  reviewed, and a running session keeps its spec snapshot.
+- A host serves the live files, and a state with `read_write` changes what sessions run, its
+  own included: the runtime reads the workspace as it goes, so the next turn loads the edited
+  spec and a code state runs the edited script. → The host chooses the backend; the guide says
+  so and recommends a draft unless that is what the host wants.
 - A workspace wider than the three authored roots is mounted (session folders, `.env`). → The
   guide says to serve a view holding `AGENTS.md`, `workflows/` and `skills/` only. The harness does
   not police the content of a mount, here or elsewhere.

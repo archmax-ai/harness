@@ -2234,9 +2234,10 @@ at the root SHALL grant it to every state.
 
 - an **error** for a `mounts.allow_always` or `mounts.allow` entry that names an authoring mount,
   naming the `authoring` key as the way to reach it;
-- a warning for a state whose `authoring` key opens nothing, because the table declares no
-  authoring mount or because a `mounts` denial names every one;
-- a warning for `authoring: read_write` in a workspace that serves every authoring mount read-only;
+- a warning for a state whose `authoring` key opens nothing: a human state, where no agent acts,
+  a table that declares no authoring mount, or a `mounts` denial that names every one;
+- a warning for `authoring: read_write` where every authoring mount no denial takes from the state
+  is served read-only;
 - a warning for a `mounts.forbid` naming an authoring mount in a state without the key.
 
 A workspace whose only governed mounts are authoring mounts SHALL NOT draw the warning for a spec
@@ -2263,6 +2264,11 @@ with no root `mounts` block.
 - **WHEN** the host's table declares `agent` an authoring mount and a state lists it in `mounts.allow`
 - **THEN** `validate` reports an error at that list, saying no list opens it and naming the
   `authoring` key
+
+#### Scenario: The key on a human state
+
+- **WHEN** a `type: human` state declares `authoring: read`
+- **THEN** `validate` reports a warning at `states.<slug>.authoring`, saying no agent acts there
 
 #### Scenario: A key with nothing to open
 

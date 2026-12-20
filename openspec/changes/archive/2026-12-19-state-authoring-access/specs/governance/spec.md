@@ -18,9 +18,12 @@ with `mount.read-only`, naming that key; a write into one the host serves read-o
 the state does not have. A write there SHALL still be checked against the state's `tools` rules. A
 grader's calls and a code state's script calls SHALL be decided on their own state's key.
 
-A call on runtime authority SHALL reach an authoring mount where some state of its workflow says
-`authoring`, and write it where some state says `authoring: read_write`
-(`WorkflowMachine.workflowGrantedMounts`, `workflowMountWritable`).
+A call on runtime authority SHALL be decided on the key of the state it is made for, exactly as
+that state's own call is: no grant names an authoring mount, so nothing about one is decided
+workflow-wide. A `file` value SHALL name a path in an authoring mount only in a state whose own
+`authoring` key reads it and that no denial closes, and no other state's key SHALL open it.
+`WorkflowMachine.workflowGrantedMounts` SHALL never list an authoring mount and
+`workflowMountWritable` SHALL answer `false` for one.
 
 The "Current state" block SHALL name an authoring mount the state reaches among its mounts, with
 the state's own posture and a note that it holds the workspace the agent is authored in.
@@ -54,6 +57,14 @@ the state's own posture and a note that it holds the workspace the agent is auth
 
 - **WHEN** a state says `authoring: read_write` and its `mounts.forbid` names `agent`
 - **THEN** a read under `agent/` is blocked with `mount.forbidden`
+
+#### Scenario: A file value from a state without the key
+
+- **WHEN** state `work` carries no `authoring` key, another state of the workflow says
+  `authoring: read`, and the model in `work` sets a `file` variable to
+  `agent/workflows/order-lookup/workflow.yaml`
+- **THEN** the value is refused, saying state `work` does not have the mount, and the same value is
+  accepted in the state that carries the key
 
 ## MODIFIED Requirements
 
@@ -166,7 +177,7 @@ is the contract and its cardinality is incidental. Of the machine, the agent SHA
 prompt renders and nothing else. Of an automated state, that is at most its slug: as the target of
 an edge out of the active state, or as the state a runtime note names. It SHALL never be a grader's
 `instructions` or `model`, nor a code state's `script` path or source, and no tool SHALL read
-either.
+either, except under an authoring mount in a state whose own `authoring` key reads it.
 
 #### Scenario: Spec unreadable by the model
 

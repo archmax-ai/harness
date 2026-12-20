@@ -2457,6 +2457,51 @@ states:
     expect(at(result, "states.inspect.authoring")).toEqual([]);
   });
 
+  it("warns that read_write writes nothing where a denial leaves only a read-only authoring mount", async () => {
+    // Two authoring mounts: `agent` is written, `reviewed` is read. The state denies the one it could write.
+    const result = await validateWith(
+      `
+states:
+  improve:
+    triggers: { manual: }
+    authoring: read_write
+    mounts:
+      forbid: [agent]
+`,
+      { ...TABLE, "/reviewed/": { backend: stub(), authoring: true } },
+    );
+    expect(result.valid).toBe(true);
+    const [found] = at(result, "states.improve.authoring");
+    expect(found?.severity).toBe("warning");
+    expect(found?.message).toContain("serves its authoring mount read-only (reviewed)");
+  });
+
+  it("warns that the key opens nothing on a human state, where no agent acts", async () => {
+    const result = await validateWith(`
+states:
+  improve:
+    triggers: { manual: }
+    authoring: read_write
+    transitions:
+      - to: approve
+        description: Ready for a person.
+  approve:
+    type: human
+    title: Approve the change
+    instructions: Read the change and decide.
+    authoring: read
+    transitions:
+      - to: improve
+        type: reject
+        description: Change it again.
+`);
+    expect(result.valid).toBe(true);
+    const [found] = at(result, "states.approve.authoring");
+    expect(found?.severity).toBe("warning");
+    expect(found?.message).toContain("is a human state and says 'authoring: read'");
+    expect(at(result, "states.improve.authoring")).toEqual([]);
+  });
+
   it("errors on a mounts grant that names the authoring mount, at either level", async () => {
     const result = await validateWith(`
 mounts:

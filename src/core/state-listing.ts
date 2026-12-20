@@ -25,12 +25,11 @@ export function redactStateListing(
   if (skills.length > 0) {
     out = redactDisabledSkills(out, machine.enabledSkills(state, skills.map((skill) => skill.slug)), skills);
   }
-  if (mounts.governed.length > 0 || machine.workflowForbiddenMounts().length > 0) {
-    out = redactHiddenMounts(
-      out,
-      { enabled: machine.enabledMounts(state, mounts), forbidden: machine.forbiddenMounts(state) },
-      mounts,
-    );
+  // A denial hides a mount whether the table governs it or not, so a state's own
+  // `forbid` is a reason to redact as much as a governed mount is.
+  const forbidden = machine.forbiddenMounts(state);
+  if (mounts.governed.length > 0 || forbidden.length > 0) {
+    out = redactHiddenMounts(out, { enabled: machine.enabledMounts(state, mounts), forbidden }, mounts);
   }
   return out;
 }

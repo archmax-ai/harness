@@ -54,9 +54,10 @@ export interface WorkspaceContextOptions {
   sessionStore?: SessionStore;
   /**
    * Authored mounts as a {@link CompositeBackend} route table: key → backend, or
-   * `{ backend, readOnly }`. A key ending in `/` is a directory mount; a key
-   * without one (`"/AGENTS.md"`) is an exact-path file mount. Mounts are
-   * read-only unless a spec declares otherwise.
+   * a {@link MountSpec} that also says how the mount is served (`readOnly`,
+   * `governed`, `authoring`, `searchable`). A key ending in `/` is a directory
+   * mount; a key without one (`"/AGENTS.md"`) is an exact-path file mount. Mounts
+   * are read-only unless a spec declares otherwise.
    *
    * Omitted on the default filesystem backend, {@link defaultMounts} is applied
    * over the workspace root. Omitted with a custom `backend`, nothing authored is

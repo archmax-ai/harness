@@ -763,8 +763,12 @@ The files are where the host put them. A host declares a mount
 API](/reference/public-api/#authored-mounts-what-the-agent-may-read)), and the
 "Current state" block names that mount, what the state may do there and what it
 holds. What a write means is the host's decision too: it lands in whatever the
-mount's backend is, a draft the host applies later or the files new sessions
-load. A session keeps the spec it started with either way.
+mount's backend is. Where that is a draft the host applies later, a session
+keeps running on what it started with. Where it is the files sessions run on,
+the runtime reads them as it goes: a session takes its next turn under the
+`workflow.yaml` in force then, and a code state runs its script as it stands
+when the state is entered, so a state that writes there changes what its own
+session runs next.
 
 An authoring mount is a governed mount in every other respect:
 
@@ -776,18 +780,23 @@ An authoring mount is a governed mount in every other respect:
   and a denial beats the key.
 - No `mounts.allow` or `mounts.allow_always` entry opens it.
 - A write there is checked against the state's `tools` rules like any other
-  path, so `tools.allow` can scope which of the files a state changes.
-- A grader and a code state answer to their own state's key. The runtime's
-  check of a `file` value reads an authoring mount where some state of the
-  workflow says `authoring`.
+  path. A `paths` entry narrows only the tool it names, so to hold a state to
+  some of the files, scope every writing tool it has (`write_file`,
+  `edit_file`, `move_file`, `copy_file`, `remove_file`) or forbid the ones it
+  does not need.
+- A grader and a code state answer to their own state's key, and so does what
+  the runtime does for a state: a `file` value names a path in an authoring
+  mount only in a state whose own key reads it, and an advance attaches
+  evidence from there only in such a state. Another state's key opens neither.
 
 `archmax validate` reports, given the host's table:
 
 - an **error** for a `mounts` grant that names an authoring mount;
-- a warning for a state whose `authoring` key opens nothing, because the
-  workspace declares no authoring mount or a denial names every one;
-- a warning for `authoring: read_write` where the host serves its authoring
-  mount read-only;
+- a warning for a state whose `authoring` key opens nothing, because it is a
+  human state, the workspace declares no authoring mount, or a denial names
+  every one;
+- a warning for `authoring: read_write` where every authoring mount left to the
+  state is served read-only;
 - a warning for a `mounts.forbid` on an authoring mount in a state without the
   key.
 

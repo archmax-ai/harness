@@ -122,8 +122,47 @@ describe("a state's authoring key", () => {
     });
     const { messages } = await turn(agent, freshSessionId(), "look around");
     const [withKey, withoutKey] = toolResults(messages).filter((r) => r.name === "ls");
-    expect(withKey?.content).toContain("agent");
-    expect(withoutKey?.content).not.toContain("agent/");
+    const entries = (content: unknown) => String(content).split("\n");
+    expect(entries(withKey?.content)).toContain("/agent/ (directory)");
+    expect(entries(withoutKey?.content)).toEqual(["/.platform/ (directory)", "/AGENTS.md", "/skills/ (directory)"]);
+  });
+
+  it("hands on no file of the workspace from a state without the key, whatever another state asks", async () => {
+    const root = workspaceWith({
+      runtime: RUNTIME,
+      states: {
+        work: {
+          triggers: { manual: { returns: [{ name: "report", type: "file" }] } },
+          transitions: edge("tune"),
+        },
+        tune: { authoring: "read" },
+      },
+    });
+    const draft = join(root, "draft");
+    mkdirSync(join(draft, "workflows/w"), { recursive: true });
+    writeFileSync(join(draft, "workflows/w/workflow.yaml"), "states: {}\n");
+    const store = createMemorySessionStore();
+    const mounts = {
+      ...defaultMounts(root),
+      "/agent/": { backend: new FilesystemBackend({ rootDir: draft, virtualMode: true }), authoring: true },
+    };
+    const { agent } = await assemble(root, {
+      store,
+      params: { workspace: { rootDir: root, sessionStore: store, mounts } },
+      turns: [
+        { tool: "archmax_set_variables", args: { variables: { report: "agent/workflows/w/workflow.yaml" } } },
+        advanceTo("tune"),
+        { tool: "archmax_set_variables", args: { variables: { report: "agent/workflows/w/workflow.yaml" } } },
+        { reply: "done" },
+      ],
+    });
+    const { messages } = await turn(agent, freshSessionId(), "hand the spec on");
+    // `work` carries no key, so the `file` value is refused there though `tune` reads the
+    // mount; in `tune` the same value is accepted.
+    const [inWork, inTune] = toolResults(messages).filter((r) => r.name === "archmax_set_variables");
+    expect(inWork?.content).toContain("which this session may not read");
+    expect(inWork?.content).toContain("which state 'work' does not have");
+    expect(inTune?.content).toBe("Set report.");
   });
 
   it("validates against the host's table: clean with the mount, a warning without it", async () => {

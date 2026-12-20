@@ -256,18 +256,51 @@ describe("transitionRefusal", () => {
 
 describe("advanceEvidence", () => {
   it("accepts no attachment for any target", () => {
-    expect(advanceEvidence(machine, "b", [])).toEqual({ ok: true, paths: [] });
+    expect(advanceEvidence(machine, "a", "b", [])).toEqual({ ok: true, paths: [] });
   });
 
   it("accepts an attachment only into a human state, validated as the agent's own reads", () => {
-    expect(advanceEvidence(machine, "review", ["./scratchpad/a.md"], mounts)).toEqual({
+    expect(advanceEvidence(machine, "a", "review", ["./scratchpad/a.md"], mounts)).toEqual({
       ok: true,
       paths: ["scratchpad/a.md"],
     });
-    const refused = advanceEvidence(machine, "b", ["scratchpad/a.md"]);
+    const refused = advanceEvidence(machine, "a", "b", ["scratchpad/a.md"]);
     expect(refused.ok).toBe(false);
     expect(refused.ok ? "" : refused.reason).toMatch(/'b' is not one/);
-    expect(advanceEvidence(machine, "review", ["checkpoints/cp-1.json"]).ok).toBe(false);
+    expect(advanceEvidence(machine, "a", "review", ["checkpoints/cp-1.json"]).ok).toBe(false);
+  });
+
+  it("refuses a path under a mount the attaching state does not have", () => {
+    const table: MountPrefixes = {
+      dirs: ["reference", "open", "agent"],
+      files: [],
+      writable: [],
+      governed: ["reference", "agent"],
+      authoring: ["agent"],
+      unsearchable: [],
+    };
+    const gated = WorkflowMachine.fromSpec({
+      states: {
+        a: {
+          triggers: { manual: null },
+          mounts: { forbid: ["open"] },
+          transitions: [{ to: "review", description: "Test edge to review." }],
+        },
+        reader: {
+          mounts: { allow: ["reference"] },
+          authoring: "read",
+          transitions: [{ to: "review", description: "Test edge to review." }],
+        },
+        review: { type: "human", title: "Review", transitions: [{ to: "a", type: "approve", description: "Back." }] },
+      },
+    });
+    for (const path of ["reference/prices.csv", "agent/workflows/w/workflow.yaml", "open/notes.md"]) {
+      const refused = advanceEvidence(gated, "a", "review", [path], table);
+      expect(refused.ok ? "" : refused.reason).toContain("which state 'a' does not have");
+    }
+    expect(
+      advanceEvidence(gated, "reader", "review", ["reference/prices.csv", "agent/AGENTS.md", "open/notes.md"], table).ok,
+    ).toBe(true);
   });
 });
 

@@ -19,6 +19,7 @@ import { spokeSinceLastHumanMessage } from "../core/messages.js";
 import { canonicalizeRelPath } from "../core/workspace.js";
 import {
   classifyWorkspacePath,
+  mountNameOf,
   NO_MOUNTS,
   type MountPrefixes,
   type WorkspaceZone,
@@ -353,11 +354,14 @@ export function transitionRefusal(
 }
 
 /**
- * Evidence an advance attaches, validated for the target: accepted only into a
- * human state, and only paths the session itself could read.
+ * Evidence an advance attaches, validated for the target and the state that
+ * attaches it: accepted only into a human state, and only paths `from` itself
+ * could read. A path under a mount the state does not have is refused, so an
+ * approver is shown nothing the attaching state was kept from.
  */
 export function advanceEvidence(
   machine: WorkflowMachine,
+  from: string,
   to: string,
   attached: readonly string[],
   mounts: MountPrefixes = NO_MOUNTS,
@@ -371,7 +375,19 @@ export function advanceEvidence(
         `is not one — nothing would present it. Call again without 'evidence'.`,
     };
   }
-  return validateAdvanceEvidence(attached, mounts);
+  const evidence = validateAdvanceEvidence(attached, mounts);
+  if (!evidence.ok) return evidence;
+  for (const path of evidence.paths) {
+    const mount = mountNameOf(path, mounts);
+    if (mount == null || machine.mountReachable(from, mount, mounts)) continue;
+    return {
+      ok: false,
+      reason:
+        `evidence path '${path}' is under the mount '${mount}', which state '${from}' does not ` +
+        `have. Attach only what this state can read.`,
+    };
+  }
+  return evidence;
 }
 
 export interface AdvanceRequest {
@@ -415,10 +431,10 @@ export function handleAdvance(
 
   // Evidence is settled before the transition is attempted, so a refused
   // attachment leaves the run exactly where it was.
-  const evidence = advanceEvidence(opts.machine, to, parsed.data.evidence ?? [], opts.mountPrefixes);
+  const from = currentWorkflowState(request.state, opts.machine.entry);
+  const evidence = advanceEvidence(opts.machine, from, to, parsed.data.evidence ?? [], opts.mountPrefixes);
   if (!evidence.ok) return { message: refusal(ADVANCE_TOOL, request.toolCallId, `${ADVANCE_TOOL} rejected: ${evidence.reason}`) };
 
-  const from = currentWorkflowState(request.state, opts.machine.entry);
   const refused = transitionRefusal(opts.machine, from, to, readVariables(request.state));
   if (refused) return { message: reply(`${ADVANCE_TOOL} rejected: ${refused}`) };
 

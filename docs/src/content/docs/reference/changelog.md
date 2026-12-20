@@ -23,9 +23,16 @@ A state can work on the workspace its agent is authored in.
   backend decides whether a write lands in a draft or in the live files. `validate` reports a key
   with no such mount to open and a `mounts` grant that names one. See
   [letting a state work on the workspace](/guides/authoring-plane/#letting-a-state-work-on-the-workspace).
+- **Evidence is held to the attaching state's mounts.** `archmax_advance` refuses an `evidence`
+  path under a mount the state does not have, a governed mount it was not granted and a denied
+  one included, so an approver is shown nothing the state was kept from. See
+  [evidence](/guides/workflow-machine/#evidence-declared-plus-whatever-the-session-attached).
+- **A state's own `mounts.forbid` hides the mount from its listings** on a table that governs no
+  mount, as it already did on one that governs some.
 - `MountPrefixes` carries the names as `authoring`. `WorkflowMachine.enabledMounts`,
   `workflowAlwaysMounts` and `workflowGrantedMounts` take the table's prefixes; a bare list of
-  governed names still works. New on the machine: `authoringAccess(state)`.
+  governed names still works. New on the machine: `authoringAccess(state)` and
+  `mountReachable(state, name, prefixes)`.
 
 ## 2.9.0
 

@@ -687,10 +687,14 @@ const agent = await createAgent({
   | `forbiddenMounts(state)` | what is denied while that state is active, from either level |
   | `workflowForbiddenMounts()` | what `forbid_always` denies in every state |
   | `authoringAccess(state)` | the state's own `authoring` key: `read`, `read_write` or `undefined` |
+  | `mountReachable(state, name, prefixes)` | whether the state reaches the mount at all: no denial names it, and a governed or authoring mount is among those it enables |
 
   `enabledMounts`, `workflowAlwaysMounts` and `workflowGrantedMounts` take the
-  table's prefixes (`GovernedMounts`). A bare list of governed names still works
-  and stands for a table with no authoring mount.
+  table's prefixes (`GovernedMounts`). Pass the prefixes: a bare list of governed
+  names still works, but it stands for a table with no authoring mount, so an
+  authoring mount in it would be read as one a `mounts` list opens.
+  `workflowGrantedMounts` never names an authoring mount, because nothing about
+  one is decided workflow-wide.
 
   `readOnly` is a **ceiling** the spec cannot lift. A governed mount you serve
   writable is written only by a workflow whose own grants ask
@@ -712,7 +716,9 @@ const agent = await createAgent({
 
   You choose the key and the backend. The backend decides what a write means:
   serve a draft you apply later and a session keeps running on what it started
-  with, or serve the live files and the next session picks the change up. The
+  with. Serve the files sessions run on and the change is live at once, for the
+  session that wrote it too: its next turn loads the edited `workflow.yaml`, and
+  a code state runs the edited script. The
   runtime still reads specs, scripts and cases through the authoring backend
   alone, and `/workflows/` itself stays unmountable. An authoring mount is the
   one writable mount that may share the authoring backend's instance.

@@ -44,16 +44,18 @@ None.
 - `governance`: how an authoring mount is reached and written, and the refusals.
 - `workspace-and-sessions`: the mount flag and what it resolves to.
 - `assembly`: a writable authoring mount may share the authoring backend.
+- `runtime`: an advance's evidence is held to the mounts the attaching state reaches.
 
 ## Impact
 
 - **Code:** `src/machine/spec-schema.ts`, `types.ts`, `machine.ts`; `src/core/mounts.ts`,
   `zones.ts`, `workspace-context.ts`, `mount-prompt.ts`, `state-listing.ts`;
-  `src/kernel/kernel.ts`; `src/workflow/governance.ts`; `src/validate/validate.ts`; the root and
-  `spec` barrels.
+  `src/kernel/kernel.ts`; `src/workflow/governance.ts`, `control-tools.ts`,
+  `automated-controls.ts`; `src/validate/validate.ts`; the root and `spec` barrels.
 - **Docs:** `reference/machine-spec.md` (the state key), `reference/public-api.md` (the mount
   flag, the machine readers, the export lists), `guides/authoring-plane.md` (letting a state work
-  on the workspace), `reference/glossary.md` (authoring mount), `reference/changelog.md`.
+  on the workspace), `guides/workflow-machine.md` (evidence), `reference/glossary.md` (authoring
+  mount), `reference/changelog.md`.
 - **README.md:** one link under "Next".
 - **Authoring skill:** `skills/archmax-harness/references/workflow-schema.md` (state key, a
   section on working on the agent's own workspace), `backend-integration.md` (the mount flag),

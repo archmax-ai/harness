@@ -1,7 +1,7 @@
 ## 1. Schema and machine
 
 - [x] 1.1 Add `authoringAccessSchema` and the state key `authoring` to `src/machine/spec-schema.ts`, the `AuthoringAccess` type to `types.ts`, and both to the `spec` barrel. Verify: `authoring: read` and `read_write` load, `write` and a root key fail (`src/machine/authoring.test.ts`).
-- [x] 1.2 Add `WorkflowMachine.authoringAccess(state)`; make `enabledMounts`, `workflowAlwaysMounts` and `workflowGrantedMounts` take the table's prefixes (a bare list still works) and resolve authoring mounts from the state's key; answer `mountWritable` and `workflowMountWritable` for an authoring mount from the key alone. Verify with `src/machine/authoring.test.ts`.
+- [x] 1.2 Add `WorkflowMachine.authoringAccess(state)`; make `enabledMounts`, `workflowAlwaysMounts` and `workflowGrantedMounts` take the table's prefixes (a bare list still works) and resolve authoring mounts from the state's key; answer `mountWritable` for an authoring mount from the state's key alone, and leave authoring mounts out of `workflowGrantedMounts` and `workflowMountWritable`. Verify with `src/machine/authoring.test.ts`.
 
 ## 2. Mount table and assembly
 
@@ -12,10 +12,13 @@
 
 - [x] 3.1 Pass the prefixes to the machine from the kernel, the listing redaction and the governance middleware; word the kernel's refusals for an authoring mount. Verify with `src/kernel/kernel.authoring.test.ts`.
 - [x] 3.2 Say in the "Current state" block what an authoring mount holds. Verify with `src/core/workspace-prompt.test.ts`.
+- [x] 3.3 Hold a call on runtime authority under an authoring mount to the state it is made for, so a `file` value names a path there only in a state with the key. Verify with `src/kernel/kernel.authoring.test.ts` and the `file` value case of `src/behaviour/authoring.test.ts`.
+- [x] 3.4 Add `WorkflowMachine.mountReachable` and refuse an advance's evidence under a mount the attaching state does not have. Verify with `src/workflow/control-tools.test.ts`.
+- [x] 3.5 Redact a listing for a state's own `mounts.forbid` on a table that governs no mount. Verify with `src/core/state-listing.test.ts`.
 
 ## 4. Validation
 
-- [x] 4.1 Report a `mounts` grant naming an authoring mount (error), a key that opens nothing, `read_write` over a read-only mount, and a `forbid` on one in a state without the key (warnings); leave authoring mounts out of the missing-root-block warning. Verify with the "authoring" block of `src/validate/validate.test.ts`.
+- [x] 4.1 Report a `mounts` grant naming an authoring mount (error), a key that opens nothing (a human state, no authoring mount, every one denied), `read_write` where every authoring mount left to the state is read-only, and a `forbid` on one in a state without the key (warnings); leave authoring mounts out of the missing-root-block warning. Verify with the "authoring" block of `src/validate/validate.test.ts`.
 
 ## 5. Behaviour
 

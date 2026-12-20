@@ -31,7 +31,13 @@ import {
   type MountGrantEntry,
 } from "../machine/types.js";
 import { decide } from "../kernel/kernel.js";
-import { classifyWorkspacePath, isAuthoringMount, mountNameOfPattern, SESSION_OPEN_DIR } from "../core/zones.js";
+import {
+  classifyWorkspacePath,
+  grantableMounts,
+  isAuthoringMount,
+  mountNameOfPattern,
+  SESSION_OPEN_DIR,
+} from "../core/zones.js";
 import { NO_MOUNTS, type MountPrefixes, type MountSpec } from "../core/mounts.js";
 import {
   DEFAULT_SKILL_SOURCES,
@@ -594,9 +600,9 @@ function validateMounts(
 ): void {
   const known = [...mounts.dirs, ...mounts.files];
   const knownList = known.length > 0 ? known.join(", ") : "(the workspace mounts none)";
-  // The governed mounts a `mounts` list opens: an authoring mount is governed,
-  // but by a state's `authoring` key, so no list is told to name it.
-  const grantable = mounts.governed.filter((name) => !isAuthoringMount(name, mounts));
+  // An authoring mount is governed, but by a state's `authoring` key, so no
+  // list is told to name it.
+  const grantable = grantableMounts(mounts);
   const governedList = grantable.length > 0 ? grantable.join(", ") : "(the workspace governs none)";
 
   /** Report every name one list carries that the table does not. */
@@ -738,12 +744,13 @@ function validateMounts(
  * A state's `authoring` key against the workspace's authoring mounts: the only
  * place an author is told the key opens nothing, or less than it asks.
  *
- * Both findings are warnings, in the family of an inert mount grant: the table
+ * Every finding is a warning, in the family of an inert mount grant: the table
  * is the host's wiring, and a workflow may be authored against one workspace
- * and validated in another. A workspace that declares no authoring mount gives
- * the key nothing to open; one that serves every authoring mount read-only
- * gives `read_write` nothing to write, the host's posture being the ceiling.
- * A state whose denials take every authoring mount away again is reported too.
+ * and validated in another. A human state has no agent to act on the key. A
+ * workspace that declares no authoring mount gives the key nothing to open, and
+ * so does a state whose denials take every authoring mount away again. Where
+ * every authoring mount left to the state is served read-only, `read_write` has
+ * nothing to write, the host's posture being the ceiling.
  */
 function validateAuthoring(
   machine: WorkflowMachine,
@@ -757,6 +764,16 @@ function validateAuthoring(
     const access = machine.authoringAccess(slug);
     if (access === undefined) continue;
     const field = `states.${slug}.authoring`;
+    if (machine.isHumanState(slug)) {
+      add(
+        "warning",
+        `State '${slug}' is a human state and says 'authoring: ${access}'. No agent acts ` +
+          `there, so the key opens nothing. Drop it, or put it on the state that works on ` +
+          `the agent's files.`,
+        { file: specFile, field },
+      );
+      continue;
+    }
     if (authoring.length === 0) {
       add(
         "warning",
@@ -768,7 +785,8 @@ function validateAuthoring(
       continue;
     }
     const denied = new Set(machine.forbiddenMounts(slug));
-    if (authoring.every((name) => denied.has(name))) {
+    const open = authoring.filter((name) => !denied.has(name));
+    if (open.length === 0) {
       add(
         "warning",
         `State '${slug}' says 'authoring: ${access}', but a 'mounts' denial names every ` +
@@ -778,11 +796,11 @@ function validateAuthoring(
       );
       continue;
     }
-    if (access === "read_write" && !authoring.some((name) => mounts.writable.includes(name))) {
+    if (access === "read_write" && !open.some((name) => mounts.writable.includes(name))) {
       add(
         "warning",
         `State '${slug}' says 'authoring: read_write', but the workspace serves its authoring ` +
-          `mount read-only (${authoring.join(", ")}), so the state reads there and writes ` +
+          `mount read-only (${open.join(", ")}), so the state reads there and writes ` +
           `nothing — the host's write posture is the ceiling. Say 'authoring: read', or have ` +
           `the host mount it '{ readOnly: false }'.`,
         { file: specFile, field },

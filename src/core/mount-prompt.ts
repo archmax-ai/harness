@@ -51,10 +51,12 @@ export function renderMountsSection(
       ? " Browse only: list and read it directly. Searches from the root leave it out, " +
         "and a search addressed at it is answered by the mount itself."
       : "";
-    const holds = isAuthoringMount(name, mounts)
-      ? " It holds the workspace this agent is authored in: its `AGENTS.md`, workflows and " +
-        "skill bundles."
-      : "";
+    const holds = !isAuthoringMount(name, mounts)
+      ? ""
+      : files.has(name)
+        ? " It is a file of the workspace this agent is authored in."
+        : " It holds the workspace this agent is authored in: its `AGENTS.md`, workflows and " +
+          "skill bundles.";
     return `- **\`${address}\`** — ${posture}.${holds}${browse}`;
   });
   if (bullets.length === 0) return null;

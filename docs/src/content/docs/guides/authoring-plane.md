@@ -218,8 +218,12 @@ Which backend you mount decides what a write does:
 - **A draft you apply later.** Sessions keep running on what the authoring
   backend serves until you copy the draft over or publish it. This suits
   anything that should be reviewed or tested first.
-- **The live files.** The next session loads the change. A session that is
-  already running keeps the spec it started with.
+- **The live files.** The change is in force at once, and not only for the
+  next session: the runtime reads the workspace as it goes, so the session that
+  wrote it takes its next turn under the edited `workflow.yaml` and runs an
+  edited code-state script the next time that state is entered. A state with
+  `authoring: read_write` on live files can therefore rewrite the machine that
+  governs it. Serve a draft unless that is what you want.
 
 The runtime's own read path does not move: specs, code-state scripts and cases
 still come from the authoring backend, and a path under `workflows/` at the

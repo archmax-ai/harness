@@ -187,7 +187,7 @@ export function createAutomatedControls(
       tool(
         async (input: z.infer<typeof advanceSchema>, config) => {
           if (recorder.decision) throw alreadyDecided(ADVANCE_TOOL, recorder.decision);
-          const evidence = advanceEvidence(machine, input.to, input.evidence ?? [], ctx.mountPrefixes);
+          const evidence = advanceEvidence(machine, state, input.to, input.evidence ?? [], ctx.mountPrefixes);
           if (!evidence.ok) throw new Error(`${ADVANCE_TOOL} rejected: ${evidence.reason}`);
           const refused = transitionRefusal(machine, state, input.to, recorder.store());
           if (refused) throw new Error(`${ADVANCE_TOOL} rejected: ${refused}`);

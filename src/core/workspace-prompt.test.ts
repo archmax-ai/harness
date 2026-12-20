@@ -209,6 +209,14 @@ describe("renderMountsSection authoring mounts", () => {
     expect(line(section, "`agent/`")).toContain("read-only — read it freely, writes there are blocked.");
     expect(line(section, "`agent/`")).toContain("authored in");
   });
+
+  it("says a file mount is one file of the workspace, not all of it", () => {
+    const file = resolveMounts({ "/agent.md": { backend: fakeBackend(), authoring: true } }).prefixes;
+    const section = renderMountsSection(["agent.md"], file, () => false)!;
+
+    expect(line(section, "`agent.md`")).toContain("It is a file of the workspace this agent is authored in.");
+    expect(line(section, "`agent.md`")).not.toContain("skill bundles");
+  });
 });
 
 describe("renderMountsSection search posture", () => {

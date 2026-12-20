@@ -47,6 +47,7 @@ every warning you can.
 | the agent cannot read `workflows/**` (an `instructions`, `evidence` or case `workspace` path) | Move the text into a skill bundle, or the path under `scratchpad/`. A state that is meant to work on those files reads them under the host's authoring mount, with `authoring: read`. |
 | a `mounts` list names an authoring mount | Drop the entry: no list opens it. Give the state `authoring: read` or `authoring: read_write`. |
 | a state says `authoring`, but the workspace declares no authoring mount (warning) | The host has to serve the workspace as a mount declared `authoring: true`. Until it does, the key opens nothing. |
+| a human state says `authoring` (warning) | No agent acts there. Drop the key, or put it on the state that works on the files. |
 | `authoring: read_write`, but the workspace serves its authoring mount read-only (warning) | Say `authoring: read`, or ask the host to serve the mount writable. |
 
 ## A failed session

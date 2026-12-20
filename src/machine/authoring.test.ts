@@ -156,39 +156,23 @@ states:
 });
 
 describe("authoring mounts on runtime authority", () => {
-  it("reaches the authoring mount where some state of the workflow asks for it", async () => {
+  it("are decided nowhere workflow-wide: no grant names one, whatever its states ask", async () => {
     const machine = await machineFor(LOOP);
-    expect(machine.workflowGrantedMounts(PREFIXES)).toEqual(["agent"]);
-    expect(machine.workflowMountWritable("agent", PREFIXES)).toBe(true);
+    expect(machine.workflowGrantedMounts(PREFIXES)).toEqual([]);
+    expect(machine.workflowMountWritable("agent", PREFIXES)).toBe(false);
+    // The state's own answer is the one that holds, on either authority.
+    expect(machine.mountWritable("improve", "agent", PREFIXES)).toBe(true);
   });
 
-  it("reads it only when every asking state says read", async () => {
+  it("leave the workflow's granted mounts as its lists name them", async () => {
     const machine = await machineFor(`
+mounts:
+  allow_always: [reference]
 states:
   inspect:
     triggers: { manual: }
     authoring: read
 `);
-    expect(machine.workflowGrantedMounts(PREFIXES)).toEqual(["agent"]);
-    expect(machine.workflowMountWritable("agent", PREFIXES)).toBe(false);
-  });
-
-  it("reaches none when no state asks, and none a forbid_always denies", async () => {
-    const none = await machineFor(`
-states:
-  lookup:
-    triggers: { manual: }
-`);
-    expect(none.workflowGrantedMounts(PREFIXES)).toEqual([]);
-    const denied = await machineFor(`
-mounts:
-  forbid_always: [agent]
-states:
-  improve:
-    triggers: { manual: }
-    authoring: read_write
-`);
-    expect(denied.workflowGrantedMounts(PREFIXES)).toEqual([]);
-    expect(denied.enabledMounts("improve", PREFIXES)).toEqual([]);
+    expect(machine.workflowGrantedMounts(PREFIXES)).toEqual(["reference"]);
   });
 });

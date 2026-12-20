@@ -32,9 +32,11 @@ export interface MountPrefixes {
   readonly writable: readonly string[];
   /**
    * Names of mounts the host declared `governed`: closed by default, reachable
-   * only from the states a `mounts` list enables (see
-   * `WorkflowMachine.enabledMounts`). A name absent from this list is visible
-   * in every state, which is what every table without the flag resolves to.
+   * only from the states the spec enables them in (see
+   * `WorkflowMachine.enabledMounts`): by a `mounts` list, or for an
+   * {@link authoring} mount by the state's own `authoring` key. A name absent
+   * from this list is visible in every state, which is what every table
+   * without either flag resolves to.
    */
   readonly governed: readonly string[];
   /**
@@ -70,6 +72,15 @@ export const NO_MOUNTS: MountPrefixes = {
 /** Whether `name` is one of the table's authoring mounts. */
 export function isAuthoringMount(name: string, mounts: MountPrefixes): boolean {
   return mounts.authoring?.includes(name) ?? false;
+}
+
+/**
+ * The governed mounts a `mounts` list opens: every governed name but the
+ * authoring mounts, which only a state's `authoring` key does.
+ */
+export function grantableMounts(mounts: Pick<MountPrefixes, "governed" | "authoring">): string[] {
+  const authoring = mounts.authoring ?? [];
+  return mounts.governed.filter((name) => !authoring.includes(name));
 }
 
 /**
