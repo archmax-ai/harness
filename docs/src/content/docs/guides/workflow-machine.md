@@ -750,9 +750,11 @@ transition attached.
 Attachments are checked before the transition is attempted, and a bad one refuses the call: the
 session stays where it is, and the agent can call again. A path must be one the agent can read:
 `scratchpad/…`, another session path, or a read-only authored mount like
-`skills/order-data/assets/orders.json`. Paths outside the workspace or in runtime-internal areas
-are refused, and so is attaching evidence to anything but a `type: human` target, where nothing
-would present it. At most 20 paths per call.
+`skills/order-data/assets/orders.json`. A path under a mount the attaching state does not have
+is refused: a governed mount it was not granted, an authoring mount without its own `authoring`
+key, or one a `forbid` list denies. Paths outside the workspace or in runtime-internal areas
+are refused too, and so is attaching evidence to anything but a `type: human` target, where
+nothing would present it. At most 20 paths per call.
 
 ### A parked session can still talk
 

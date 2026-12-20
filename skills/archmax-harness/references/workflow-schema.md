@@ -21,6 +21,7 @@ warning.
 - [Tool governance](#tool-governance)
 - [Skill governance](#skill-governance)
 - [Mount governance](#mount-governance)
+- [Working on the agent's own workspace](#working-on-the-agents-own-workspace)
 - [Moving, parking and failing](#moving-parking-and-failing)
 - [Budgets and `on_error`](#budgets-and-on_error)
 - [Sub-workflows](#sub-workflows)
@@ -196,6 +197,7 @@ together with every reference to it.
 | `instructions` | agent, human, grader | An agent state's behaviour, shown while it is active. Required on a human state (the decision to present) and on a grader (its criteria). |
 | `script` | code | Required on a code state and refused elsewhere: `scripts/<file>.js` or `.mjs`, no `..`, resolving to `workflows/<slug>/scripts/<file>`. |
 | `tools`, `skills`, `mounts` | all | This state's `allow` and `forbid` lists. A grader's and a code state's calls are held to their own state's lists. |
+| `authoring` | all | `read` or `read_write`: this state may read, or read and change, the workspace the agent is authored in. Absent, it reaches none of it: [Working on the agent's own workspace](#working-on-the-agents-own-workspace). |
 | `requires` | all | Variables that must be set before the session may leave the state. |
 | `locks` | agent, grader, code | Variables only this state may write. One owner per variable, and never `trigger` or `title`. |
 | `model` | agent, human, grader | This state's model id; it beats `settings.model`. Naming the workflow's own id is a warning. |
@@ -534,6 +536,44 @@ host to mount it.
   ungoverned mount, on `read_write` for a read-only mount, and, once, on a missing root
   `mounts` block in a workspace that governs mounts.
 
+## Working on the agent's own workspace
+
+An agent cannot read the files it is authored in: `workflows/**` is the runtime's, and
+`AGENTS.md` and `skills/` are read-only. A workflow that reviews or improves the agent
+gives the states that do it one key:
+
+```yaml
+states:
+  inspect:
+    authoring: read          # reads AGENTS.md, workflows/ and skills/
+  improve:
+    authoring: read_write    # and changes them
+  report: {}                 # no key: closed here
+```
+
+- The key belongs to a state, and a state's own key is the whole of its access. There is
+  no root key. `read` never writes, whatever another state says, so give `read_write`
+  only to the state that makes the change.
+- The files sit under an **authoring mount**: a mount the host declares
+  `{ backend, authoring: true }` under a key it chooses. The "Current state" block names
+  it. Address the files there (`<mount>/workflows/<slug>/workflow.yaml`,
+  `<mount>/AGENTS.md`), never at `workflows/` in the root, which stays closed.
+- No `mounts` list opens an authoring mount, and a grant naming one is a validate error.
+  `mounts.forbid` and `forbid_always` still take it away.
+- A write there passes the state's `tools` rules like any other path. A `paths` entry
+  narrows only the tool it names: to hold a state to one workflow's files, scope every
+  writing tool it has (`write_file`, `edit_file`, `move_file`, `copy_file`,
+  `remove_file`) or forbid the ones it does not need.
+- A `file` value and an advance's evidence name a path there only in a state whose own
+  key reads it. Another state's key does not help.
+- What a write does is the host's decision: it lands in whatever the mount serves. A
+  draft the host applies later leaves the session on what it started with. Live files
+  change at once, for the writing session too: its next turn loads the edited
+  `workflow.yaml`, and a code state runs the edited script.
+- Validate warns when the key opens nothing (a human state, a table with no authoring
+  mount, a denial that names it) and when `read_write` meets a mount the host serves
+  read-only.
+
 ## Moving, parking and failing
 
 - **Advance.** The agent moves only with `archmax_advance({ to, reason, evidence? })`, one
@@ -692,5 +732,7 @@ Each key below is a load error that names it. The
 - Mounts are read-only unless the host serves them writable. A write into a read-only
   mount is refused (`zone.read-only`).
 - `workflows/**` is served by the authoring backend: no state may read it, an allow entry
-  naming it is a validate error, and a host cannot mount it.
+  naming it is a validate error, and a host cannot mount it. A state that works on the
+  agent's files reaches them under the host's authoring mount, with its own `authoring`
+  key.
 - Write paths without a leading slash, and never author a `run/` prefix.

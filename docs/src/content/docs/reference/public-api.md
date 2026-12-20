@@ -88,7 +88,7 @@ Every type the barrel exports. A type reachable from a public signature is itsel
 public, because an exported function is usable only when you can name what it
 returns.
 
-`Agent` `AgentWorkspaceParams` `CreateAgentParams` `DecideOutcome` `DecisionResolution` `DelegatedPark` `DeliverOutcome` `DeliverySource` `Diagnostic` `GovernanceRule` `IntrospectableStateGraph` `MachineSpec` `MachineState` `MountPrefixes` `MountSpec` `Outcome` `PendingDecision` `PendingDelivery` `PendingInput` `PricingTable` `ReplyOutcome` `ResolvedRuntimeContract` `ResolvedSession` `ResolvedTrigger` `ResolveSessionInput` `ResumePayload` `RuntimeContract` `SendInput` `SessionExit` `SessionOperations` `SessionStore` `SessionSummary` `SignatureContent` `SignatureEntry` `SignatureFormat` `SignatureRuleName` `SignatureRules` `SignatureType` `SignatureValueIssue` `SignatureValueOptions` `TriggerDelivery` `TriggerInput` `TriggerSignature` `TurnFile` `TurnInput` `UsageSummary` `ValidationResult` `WorkflowEventHandler` `WorkflowLifecycleEvent` `WorkflowSurface` `WorkspaceContext`
+`Agent` `AgentWorkspaceParams` `CreateAgentParams` `DecideOutcome` `DecisionResolution` `DelegatedPark` `DeliverOutcome` `DeliverySource` `Diagnostic` `GovernanceRule` `GovernedMounts` `IntrospectableStateGraph` `MachineSpec` `MachineState` `MountPrefixes` `MountSpec` `Outcome` `PendingDecision` `PendingDelivery` `PendingInput` `PricingTable` `ReplyOutcome` `ResolvedRuntimeContract` `ResolvedSession` `ResolvedTrigger` `ResolveSessionInput` `ResumePayload` `RuntimeContract` `SendInput` `SessionExit` `SessionOperations` `SessionStore` `SessionSummary` `SignatureContent` `SignatureEntry` `SignatureFormat` `SignatureRuleName` `SignatureRules` `SignatureType` `SignatureValueIssue` `SignatureValueOptions` `TriggerDelivery` `TriggerInput` `TriggerSignature` `TurnFile` `TurnInput` `UsageSummary` `ValidationResult` `WorkflowEventHandler` `WorkflowLifecycleEvent` `WorkflowSurface` `WorkspaceContext`
 
 ## `@archmax-ai/harness/spec`
 
@@ -100,9 +100,9 @@ the notes below.
 Several of these names are also on the root. They are the same bindings, exported
 here for the weight of the import.
 
-- **The schema:** `machineSpecSchema` `machineStateSchema` `triggerDeclarationSchema` `stateTriggersSchema` `machineTransitionSchema` `transitionTypeSchema` `stateTypeSchema` `stateBudgetSchema` `allowEntrySchema` `forbidEntrySchema` `FORBID_ANY_TOOL` `toolsBlockSchema` `skillsBlockSchema` `mountAccessSchema` `mountGrantEntrySchema` `mountsBlockSchema` `workflowMountsConfigSchema` `codeScriptPathSchema` `workflowToolsConfigSchema` `workflowSkillsConfigSchema` `machineSettingsSchema` `workflowTestsConfigSchema` `runtimeMetadataSchema` `specMetadataSchema` `signatureEntrySchema` `parseMachineSpec` `refineSpec` `specDisabled`. Types: `MachineSpec` `MachineState` `MachineTransition` `TransitionType` `StateBudget` `AllowEntry` `ForbidEntry` `ToolsBlock` `SkillsBlock` `MountAccess` `MountGrantEntry` `MountsBlock` `WorkflowMountsConfig` `StateType` `WorkflowToolsConfig` `WorkflowSkillsConfig` `MachineSettings` `WorkflowTestsConfig` `RuntimeMetadata` `TriggerDeclaration` `SignatureEntryDeclaration` `SpecMetadata` `SpecSchemaIssue`.
+- **The schema:** `machineSpecSchema` `machineStateSchema` `triggerDeclarationSchema` `stateTriggersSchema` `machineTransitionSchema` `transitionTypeSchema` `stateTypeSchema` `stateBudgetSchema` `allowEntrySchema` `forbidEntrySchema` `FORBID_ANY_TOOL` `toolsBlockSchema` `skillsBlockSchema` `mountAccessSchema` `authoringAccessSchema` `mountGrantEntrySchema` `mountsBlockSchema` `workflowMountsConfigSchema` `codeScriptPathSchema` `workflowToolsConfigSchema` `workflowSkillsConfigSchema` `machineSettingsSchema` `workflowTestsConfigSchema` `runtimeMetadataSchema` `specMetadataSchema` `signatureEntrySchema` `parseMachineSpec` `refineSpec` `specDisabled`. Types: `MachineSpec` `MachineState` `MachineTransition` `TransitionType` `StateBudget` `AllowEntry` `ForbidEntry` `ToolsBlock` `SkillsBlock` `MountAccess` `AuthoringAccess` `MountGrantEntry` `MountsBlock` `WorkflowMountsConfig` `StateType` `WorkflowToolsConfig` `WorkflowSkillsConfig` `MachineSettings` `WorkflowTestsConfig` `RuntimeMetadata` `TriggerDeclaration` `SignatureEntryDeclaration` `SpecMetadata` `SpecSchemaIssue`.
 - **Validation:** `validateSpec` `lintSpec` `schemaIssueDiagnostic` `SpecValidation` `Diagnostic` `DiagnosticSeverity`.
-- **Mount grants:** `normalizeMountGrants` `NormalizedMountGrant` `mountNameOf` `mountNameOfPattern`.
+- **Mount grants:** `normalizeMountGrants` `NormalizedMountGrant` `mountNameOf` `mountNameOfPattern` `isAuthoringMount`.
 - **Slugs, triggers and variables:** `SLUG_PATTERN` `isSlug` `MANUAL_TRIGGER` `DEFAULT_TRIGGER_ID` `parseSessionPath` `resolveSessionId` `sessionIdForTrigger` `triggerBindings` `stateTriggerIds` `declaredVariableNames` `SessionPath` `SessionPathParse` `TriggerBinding` `TriggerInput` `ResolvedTrigger` `VARIABLE_NAME_PATTERN` `TRIGGER_VARIABLE` `TITLE_VARIABLE` `TITLE_MAX_LENGTH` `hasVariableReference` `parseReferences` `referenceError` `resolvePath` `resolveText` `VariableReference` `VariableStore` `VariableEntry`.
 - **The wait duration:** `parseWaitDuration`, the grammar the wait tool reads a relative duration in ("30m", "2h", "1d"), for a host that takes a span in the same spelling.
 - **Trigger signatures:** `SIGNATURE_TYPES` `SIGNATURE_FORMATS` `SIGNATURE_CONTENTS` `normalizeSignature` `signatureForTrigger` `signatureJsonSchema` `signatureValueIssues` `SignatureEntry` `SignatureType` `SignatureRules` `SignatureRuleName` `SignatureFormat` `SignatureContent` `TriggerSignature` `SignatureValueIssue` `SignatureValueOptions`.
@@ -654,6 +654,7 @@ const agent = await createAgent({
     "/policies/": mountSubtree(myS3Backend, "policies"),          // one backend, many mounts
     "/catalogs/eu/": { backend: euCatalog, governed: true },       // per-state, and nested
     "/contracts/": { backend: sharePoint, governed: true, searchable: false }, // browse, never fan out
+    "/agent/": { backend: draft, readOnly: false, authoring: true }, // the workspace itself, for states that say `authoring`
   } },
 });
 ```
@@ -681,10 +682,19 @@ const agent = await createAgent({
 
   | Reader | Answers |
   | --- | --- |
-  | `enabledMounts(state, governed)` | which governed mounts the state reaches |
-  | `mountWritable(state, name, prefixes)` | whether it may write there: a governed mount only where a grant of this workflow asks `read_write` |
+  | `enabledMounts(state, prefixes)` | which governed mounts the state reaches, authoring mounts included where its `authoring` key asks |
+  | `mountWritable(state, name, prefixes)` | whether it may write there: a governed mount only where a grant of this workflow asks `read_write`, an authoring mount only where the state says `authoring: read_write` |
   | `forbiddenMounts(state)` | what is denied while that state is active, from either level |
   | `workflowForbiddenMounts()` | what `forbid_always` denies in every state |
+  | `authoringAccess(state)` | the state's own `authoring` key: `read`, `read_write` or `undefined` |
+  | `mountReachable(state, name, prefixes)` | whether the state reaches the mount at all: no denial names it, and a governed or authoring mount is among those it enables |
+
+  `enabledMounts`, `workflowAlwaysMounts` and `workflowGrantedMounts` take the
+  table's prefixes (`GovernedMounts`). Pass the prefixes: a bare list of governed
+  names still works, but it stands for a table with no authoring mount, so an
+  authoring mount in it would be read as one a `mounts` list opens.
+  `workflowGrantedMounts` never names an authoring mount, because nothing about
+  one is decided workflow-wide.
 
   `readOnly` is a **ceiling** the spec cannot lift. A governed mount you serve
   writable is written only by a workflow whose own grants ask
@@ -695,6 +705,28 @@ const agent = await createAgent({
   read-only mount stays read-only everywhere. See
   [`mounts.allow_always` /
   `mounts.allow`](/reference/machine-spec/#mountsallow_always--mountsallow-which-states-reach-a-mount).
+- A mount declared **`authoring: true`** serves the workspace the agent is
+  authored in (its `AGENTS.md`, `workflows/` and `skills/`) to the states that
+  work on it. It is governed, and by a key of its own: a state reaches it only
+  where its spec says [`authoring: read` or
+  `authoring: read_write`](/reference/machine-spec/#authoring-working-on-the-agents-own-workspace),
+  and writes it only where the state says `read_write` and you serve it
+  writable. No `mounts` list opens it, and one state's key never widens
+  another's.
+
+  You choose the key and the backend. The backend decides what a write means:
+  serve a draft you apply later and a session keeps running on what it started
+  with. Serve the files sessions run on and the change is live at once, for the
+  session that wrote it too: its next turn loads the edited `workflow.yaml`, and
+  a code state runs the edited script. The
+  runtime still reads specs, scripts and cases through the authoring backend
+  alone, and `/workflows/` itself stays unmountable. An authoring mount is the
+  one writable mount that may share the authoring backend's instance.
+
+  The resolved names arrive as `MountPrefixes.authoring` (and in `governed`, so
+  everything that hides a governed mount hides this one too).
+  `isAuthoringMount(name, prefixes)` on `@archmax-ai/harness/spec` answers for
+  one name.
 - A mount is **searched** like any other unless the entry declares
   `searchable: false`. A `grep` or `glob` at the root, at an ancestor, or
   anywhere outside the mount then fans out over the other mounts and skips that
@@ -722,7 +754,7 @@ const agent = await createAgent({
   alone. Exposing authored content is then an explicit act.
 
 `createWorkspaceContext` is synchronous. It exposes the resolved `mountPrefixes`
-(`dirs`, `files`, `writable`, `governed`), which
+(`dirs`, `files`, `writable`, `governed`, `authoring`, `unsearchable`), which
 `isReservedRootName(name, mountPrefixes)` takes. Pass the same table to
 `validateWorkflow({ mounts })` so `archmax validate` checks a spec's `mounts` names
 against the wiring. Omit it and every mounts diagnostic stays silent, for want of

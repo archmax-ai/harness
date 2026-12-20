@@ -37,6 +37,7 @@ describe("resolveMounts", () => {
       files: ["AGENTS.md"],
       writable: [],
       governed: [],
+      authoring: [],
       unsearchable: [],
     });
   });
@@ -82,6 +83,25 @@ describe("resolveMounts", () => {
     expect(prefixes.dirs).toEqual(["skills", "reference", "catalogs/eu"]);
   });
 
+  it("carries a declared authoring mount into the prefixes, governed whatever else is said", () => {
+    const { mounts, prefixes } = resolveMounts({
+      "/skills/": stub(),
+      "/reference/": { backend: stub(), governed: true },
+      "/agent/": { backend: stub(), readOnly: false, authoring: true },
+      "/agent-notes.md": { backend: stub(), authoring: true, governed: false },
+    });
+    expect(mounts.find((m) => m.name === "agent")?.authoring).toBe(true);
+    expect(mounts.find((m) => m.name === "reference")?.authoring).toBe(false);
+    expect(prefixes.authoring).toEqual(["agent", "agent-notes.md"]);
+    // Closed by default like any governed mount; only the key that opens it differs.
+    expect(prefixes.governed).toEqual(["reference", "agent", "agent-notes.md"]);
+    expect(prefixes.writable).toEqual(["agent"]);
+  });
+
+  it("declares no authoring mount unless the table says so", () => {
+    expect(resolveMounts({ "/skills/": stub(), "/reference/": { backend: stub(), governed: true } }).prefixes.authoring).toEqual([]);
+  });
+
   it("carries a declared unsearchable directory mount into the prefixes", () => {
     const { mounts, prefixes } = resolveMounts({
       "/skills/": stub(),
@@ -107,7 +127,7 @@ describe("resolveMounts", () => {
   });
 
   it("is empty for an empty table", () => {
-    expect(resolveMounts().prefixes).toEqual({ dirs: [], files: [], writable: [], governed: [], unsearchable: [] });
+    expect(resolveMounts().prefixes).toEqual({ dirs: [], files: [], writable: [], governed: [], authoring: [], unsearchable: [] });
   });
 });
 

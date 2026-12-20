@@ -186,6 +186,39 @@ function fakeBackend() {
   return {} as never;
 }
 
+describe("renderMountsSection authoring mounts", () => {
+  const prefixes = () =>
+    resolveMounts({
+      "/reference/": { backend: fakeBackend(), governed: true },
+      "/agent/": { backend: fakeBackend(), readOnly: false, authoring: true },
+    }).prefixes;
+
+  it("says what an authoring mount holds, on its own line only", () => {
+    const section = renderMountsSection(["agent", "reference"], prefixes(), (name) => name === "agent")!;
+
+    expect(line(section, "`agent/`")).toContain("read/write");
+    expect(line(section, "`agent/`")).toContain(
+      "It holds the workspace this agent is authored in: its `AGENTS.md`, workflows and skill bundles.",
+    );
+    expect(line(section, "`reference/`")).not.toContain("authored in");
+  });
+
+  it("marks it read-only where the state only reads", () => {
+    const section = renderMountsSection(["agent"], prefixes(), () => false)!;
+
+    expect(line(section, "`agent/`")).toContain("read-only — read it freely, writes there are blocked.");
+    expect(line(section, "`agent/`")).toContain("authored in");
+  });
+
+  it("says a file mount is one file of the workspace, not all of it", () => {
+    const file = resolveMounts({ "/agent.md": { backend: fakeBackend(), authoring: true } }).prefixes;
+    const section = renderMountsSection(["agent.md"], file, () => false)!;
+
+    expect(line(section, "`agent.md`")).toContain("It is a file of the workspace this agent is authored in.");
+    expect(line(section, "`agent.md`")).not.toContain("skill bundles");
+  });
+});
+
 describe("renderMountsSection search posture", () => {
   const prefixes = () =>
     resolveMounts({

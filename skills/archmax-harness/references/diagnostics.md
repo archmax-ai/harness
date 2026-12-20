@@ -44,7 +44,11 @@ every warning you can.
 | `WORKFLOW.md` has frontmatter | Strip it: the machine is `workflow.yaml`. |
 | `Unsupported runtime contract 'archmax-harness@1'` (or `@2`) | Rewrite any hooks as states (above), then set `version: "3"` or drop the `runtime` block. |
 | case: missing or too long `title` or `description`, unknown key, assertion before an action, an `expect:` block, malformed regex, unknown trigger, missing `from:` file | Fix the field it names. Assertions are steps; regexes are `"/pattern/flags"` strings. |
-| the agent cannot read `workflows/**` (an `instructions`, `evidence` or case `workspace` path) | Move the text into a skill bundle, or the path under `scratchpad/`. |
+| the agent cannot read `workflows/**` (an `instructions`, `evidence` or case `workspace` path) | Move the text into a skill bundle, or the path under `scratchpad/`. A state that is meant to work on those files reads them under the host's authoring mount, with `authoring: read`. |
+| a `mounts` list names an authoring mount | Drop the entry: no list opens it. Give the state `authoring: read` or `authoring: read_write`. |
+| a state says `authoring`, but the workspace declares no authoring mount (warning) | The host has to serve the workspace as a mount declared `authoring: true`. Until it does, the key opens nothing. |
+| a human state says `authoring` (warning) | No agent acts there. Drop the key, or put it on the state that works on the files. |
+| `authoring: read_write`, but the workspace serves its authoring mount read-only (warning) | Say `authoring: read`, or ask the host to serve the mount writable. |
 
 ## A failed session
 
@@ -62,4 +66,5 @@ then shows as `state-error-routed` (its `on_error`) or as a rejected session.
 | `cannot advance from '<s>' to '<t>'`, or `cannot leave '<s>' yet: '<v>' …` | The target is not one of the state's transitions, or its `requires` are unmet. Fix the target, or set the variable first. |
 | `archmax_advance rejected: this state has decided` | A script or grader decided twice. Only the first advance or raise counts. |
 | a tool refused, or `tools.<x>` is `undefined`, in a code state | Grant it on the code state itself (`tools.allow`, `skills.allow`, `mounts.allow`). |
+| a read or write of the agent's own files is refused (`mount.not-allowed`, `mount.read-only`) | They sit under the host's authoring mount, which the state's own key opens: `authoring: read`, or `authoring: read_write` to change them. A `mounts.allow` entry does not. |
 | the session `failed` with `recursion-limit` (`GraphRecursionError`) | The turn passed LangGraph's `recursionLimit` (400 unless the host sets one): states cycle within one turn, automated states advancing to each other or an agent looping. Add a way out, or count rounds on the trail and give up. |

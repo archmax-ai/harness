@@ -177,6 +177,9 @@ The agent's workspace root **is the session**. The composite (`src/core/workspac
 routes its default to the session zone (`src/core/session-zone.ts`) and mounts authored content
 read-only at the keys of a consumer-composed table (`workspace.mounts`; `defaultMounts(rootDir)`
 is the conventional default; `mountSubtree` rebases; `MountCollisionError` on a shadowed area).
+A mount declared `authoring: true` serves the workspace the agent is authored in to the states
+whose own `authoring: read | read_write` key asks for it (`WorkflowMachine.authoringAccess`); it is
+governed, and no `mounts` list opens it.
 Session areas (`src/core/zones.ts`): `scratchpad/` (read/write in every state for the file tools it grants, rule `tool.scratchpad`),
 offload `large_tool_results/` + `conversation_history/` (agent reads only), internal
 `checkpoints/`, `artifacts/`, `_specs/` (no agent access). Any other session path is governed by
