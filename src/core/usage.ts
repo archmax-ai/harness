@@ -79,8 +79,16 @@ function num(value: unknown): number {
 /**
  * The provider shapes this reads, in order of preference:
  *  - LangChain normalized: `usage_metadata.input_token_details.{cache_read,cache_creation}`
- *  - OpenAI-compatible raw: `response_metadata.usage.prompt_tokens_details.cached_tokens`
- *  - Anthropic raw: `…usage.{cache_read_input_tokens,cache_creation_input_tokens}`
+ *  - OpenAI-compatible raw: `response_metadata.usage.prompt_tokens_details.cached_tokens`, and
+ *    the cache write a gateway reports there: `cache_write_tokens` (OpenRouter) or
+ *    `cache_creation_tokens` (LiteLLM)
+ *  - Responses API raw: `…usage.input_tokens_details.{cached_tokens,cache_write_tokens}`
+ *  - Anthropic raw: `…usage.{cache_read_input_tokens,cache_creation_input_tokens}`, which a
+ *    LiteLLM proxy also repeats beside its OpenAI-compatible counts
+ *
+ * A count is taken from the first shape that reports it as more than zero, so a cache
+ * write LangChain does not map (LiteLLM's) is still read from the raw usage the answer
+ * carries.
  *
  * `inputTokens` is the **total** input count, of which `cacheReadTokens` and
  * `cacheCreationTokens` are a breakdown — LangChain's own `usage_metadata`
@@ -101,22 +109,32 @@ export function extractUsage(message: unknown): { usage: TokenUsage; model?: str
 
   const details = (meta?.input_token_details ?? {}) as Record<string, unknown>;
   const promptDetails = (raw?.prompt_tokens_details ?? {}) as Record<string, unknown>;
+  const inputDetails = (raw?.input_tokens_details ?? {}) as Record<string, unknown>;
 
   const cacheReadTokens =
     num(details.cache_read) ||
     num(promptDetails.cached_tokens) ||
+    num(inputDetails.cached_tokens) ||
     num(raw?.cache_read_input_tokens);
-  const cacheCreationTokens = num(details.cache_creation) || num(raw?.cache_creation_input_tokens);
+  const cacheCreationTokens =
+    num(details.cache_creation) ||
+    num(promptDetails.cache_write_tokens) ||
+    num(promptDetails.cache_creation_tokens) ||
+    num(inputDetails.cache_write_tokens) ||
+    num(raw?.cache_creation_input_tokens);
 
   // Which shape reported the input count decides whether the cache counts are
   // already inside it. Read from the keys rather than from a zero, so a prompt
   // served entirely from cache is classified the same way as any other.
   const reportsNumber = (record: Record<string, unknown> | undefined, key: string): boolean =>
     typeof record?.[key] === "number";
+  // The Responses API reports an `input_tokens` too, but with its cached share inside it,
+  // broken down under `input_tokens_details`, which Anthropic's shape never carries.
   const isAnthropicRaw =
     !reportsNumber(meta, "input_tokens") &&
     !reportsNumber(raw, "prompt_tokens") &&
-    reportsNumber(raw, "input_tokens");
+    reportsNumber(raw, "input_tokens") &&
+    raw?.input_tokens_details === undefined;
 
   const reportedInput =
     num(meta?.input_tokens) || num(raw?.prompt_tokens) || num(raw?.input_tokens);
@@ -172,12 +190,18 @@ const PER_MILLION = 1_000_000;
  * a cached token twice, which on a warm prompt-caching workload is most of the
  * bill. A missing cache rate falls back to the input rate for reads and writes,
  * since every provider prices cached tokens relative to input.
+ *
+ * A usage with no tokens at all is not priced either. Every model call sends a
+ * prompt, so an answer counting none reported nothing: a streamed answer whose
+ * endpoint left usage out of its stream (one that ignores `stream_options`, or
+ * reports it under a key of its own) still carries the zeros LangChain merged its
+ * chunks into. A cost of zero would book that call as measured and free.
  */
 export function computeCostUsd(
   usage: TokenUsage,
   pricing: ModelPricing | undefined,
 ): number | undefined {
-  if (!pricing) return undefined;
+  if (!pricing || !hasUsage(usage)) return undefined;
   const { input, output, cacheRead, cacheWrite } = pricing;
   if (input === undefined && output === undefined) return undefined;
   // Clamped: a provider's breakdown is not obliged to fit inside its own total,
