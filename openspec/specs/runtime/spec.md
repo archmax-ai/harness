@@ -172,7 +172,7 @@ assembly's mounts: readable paths (scratchpad, other session paths, read-only mo
 are accepted; one that escapes the workspace, addresses a runtime-internal area or is empty after
 canonicalization is refused naming it; more than 20 paths SHALL be refused. A path under a mount the
 attaching state does not reach (`WorkflowMachine.mountReachable`: a governed mount no list enables
-there, an authoring mount without the state's own `authoring` key, or a mount a `mounts` denial
+there, an authoring mount in a workflow without the `authoring` key, or a mount a `mounts` denial
 names) SHALL be refused naming the mount and the state, so a person is shown nothing the state was
 kept from. Accepted paths SHALL be stored canonically, de-duplicated, and carried into the park
 record after the state's declared `evidence`.

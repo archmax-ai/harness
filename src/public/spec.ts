@@ -44,7 +44,7 @@ export {
   toolsBlockSchema,
   skillsBlockSchema,
   mountAccessSchema,
-  /** A state's `authoring` key: `read` or `read_write` on the host's authoring mounts. */
+  /** The spec root's `authoring` key: `read` or `read_write` on the host's authoring mounts. */
   authoringAccessSchema,
   mountGrantEntrySchema,
   mountsBlockSchema,

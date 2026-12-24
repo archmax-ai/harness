@@ -38,10 +38,10 @@ import {
  * is inferred from the other.
  *
  * `authoring: true` says this mount serves the workspace the agent is authored
- * in (its `AGENTS.md`, `workflows/` and `skills/`) to the states that work on
- * it. It is governed, whatever `governed` says, and by a key of its own: a
- * state reaches it only where its spec says `authoring: read` or
- * `authoring: read_write`, and writes it only where the state says
+ * in (its `AGENTS.md`, `workflows/` and `skills/`) to the workflows that work
+ * on it. It is governed, whatever `governed` says, and by a key of its own: a
+ * session reaches it only where its workflow says `authoring: read` or
+ * `authoring: read_write`, and writes it only where the workflow says
  * `read_write` and the host serves it writable. No `mounts` list opens it. Which
  * backend it is, and so whether a write lands in a draft the host applies later
  * or in the files sessions already run on, is the host's decision.
@@ -74,7 +74,7 @@ export interface ResolvedMount {
   isDir: boolean;
   /** Whether the spec decides which states may reach it: its `mounts` lists, or `authoring` for an authoring mount. */
   governed: boolean;
-  /** Whether a state's `authoring` key, and nothing else, opens it. */
+  /** Whether the workflow's `authoring` key, and nothing else, opens it. */
   authoring: boolean;
   /** Whether a root-wide search may fan out into it (`true` unless declared otherwise). */
   searchable: boolean;
@@ -102,7 +102,7 @@ export class MountCollisionError extends Error {
             `'${plane}/' holds ${describeAuthoringPrefix(plane)}; the runtime ` +
             `reads them through the authoring backend, and no agent tool may address them. ` +
             `Configure them with the 'authoring' option instead of mounting them. To let a ` +
-            `state work on them, mount them under another key with 'authoring: true'.`
+            `workflow work on them, mount them under another key with 'authoring: true'.`
         : `Mount '${key}' collides with the run area '${top}/', which the ` +
             `session store owns at the workspace root. Mount it under a different key.`,
     );

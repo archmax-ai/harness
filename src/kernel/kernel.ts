@@ -496,7 +496,7 @@ function skillVerdict(
  * outside the workflow's.
  *
  * An **authoring** mount (`MountSpec.authoring`) is governed by a key of its
- * own: reachable only in a state whose spec says `authoring`, written only
+ * own: reachable only in a workflow whose spec says `authoring`, written only
  * where that key says `read_write`, on either authority. No grant opens it.
  */
 const mountRule: GovernanceRule = (action, api) => {
@@ -515,21 +515,14 @@ const mountRule: GovernanceRule = (action, api) => {
  * the tree grant: the runtime reads a governed mount only where some grant of
  * its own workflow names it, in any state, and writes it only where the
  * workflow asks to. The workflow's own `mounts.forbid_always` binds it; a state's
- * `mounts.allow`, `mounts.forbid` and `access: read` do not.
- *
- * An **authoring** mount is the exception: no grant names it, so the call is
- * held to the state it is made for ({@link mountVerdict}). A `file` value
- * names a path there only in a state whose own `authoring` key reads it.
+ * `mounts.allow`, `mounts.forbid` and `access: read` do not. An authoring mount
+ * is decided the same way, on the workflow's `authoring` key.
  */
 function runtimeMountVerdict(action: ToolCallAction, path: DeclaredPath, api: RuleApi): Verdict | null {
   const mounts = api.mountPrefixes ?? NO_MOUNTS;
   const on = subject(action, path, api);
   const name = mountNameOf(normalizeZonePath(path.path), mounts);
   if (name == null) return null;
-  // An authoring mount has no workflow-wide grant to decide on: a state's own
-  // `authoring` key is the whole of its access, so what the runtime does for a
-  // state there is decided as that state's own call is.
-  if (isAuthoringMount(name, mounts)) return mountVerdict(action, path, api);
   if (api.machine.workflowForbiddenMounts().includes(name)) {
     return {
       decision: "block",
@@ -540,14 +533,19 @@ function runtimeMountVerdict(action: ToolCallAction, path: DeclaredPath, api: Ru
       warn: true,
     };
   }
-  if (mounts.governed.includes(name) && !api.machine.workflowGrantedMounts(mounts).includes(name)) {
+  const authoring = isAuthoringMount(name, mounts);
+  // Closed by default for either kind, whatever a hand-built table lists as governed.
+  const closed = authoring || mounts.governed.includes(name);
+  if (closed && !api.machine.workflowGrantedMounts(mounts).includes(name)) {
     return {
       decision: "block",
       ruleId: "mount.not-allowed",
-      reason:
-        `[workflow] BLOCKED: ${on} is under the mount '${name}', which no grant of this ` +
-        `workflow names. The runtime reaches a governed mount only where its workflow grants ` +
-        `it, in 'mounts.allow_always' or a state's 'mounts.allow'.`,
+      reason: authoring
+        ? `[workflow] BLOCKED: ${on} is under the mount '${name}', which holds the workspace this ` +
+          `agent is authored in. Only a workflow whose spec says 'authoring' reaches it.`
+        : `[workflow] BLOCKED: ${on} is under the mount '${name}', which no grant of this ` +
+          `workflow names. The runtime reaches a governed mount only where its workflow grants ` +
+          `it, in 'mounts.allow_always' or a state's 'mounts.allow'.`,
       warn: true,
     };
   }
@@ -557,8 +555,11 @@ function runtimeMountVerdict(action: ToolCallAction, path: DeclaredPath, api: Ru
     ruleId: "mount.read-only",
     reason:
       `[workflow] BLOCKED: ${on} targets the mount '${name}', which this workflow may read ` +
-      `but not write (no grant of it asks for 'access: read_write', or 'mounts.allow_always' ` +
-      `narrows it to 'access: read').`,
+      `but not write ` +
+      (authoring
+        ? `('authoring: read').`
+        : `(no grant of it asks for 'access: read_write', or 'mounts.allow_always' ` +
+          `narrows it to 'access: read').`),
     warn: true,
   };
 }
@@ -617,7 +618,7 @@ function mountVerdict(action: ToolCallAction, path: DeclaredPath, api: RuleApi):
       `[workflow] BLOCKED: ${on} is under the mount '${name}', which state ` +
       `'${state}' does not have. ` +
       (authoring
-        ? `It holds the workspace this agent is authored in, and only a state whose spec says ` +
+        ? `It holds the workspace this agent is authored in, and only a workflow whose spec says ` +
           `'authoring' reaches it. `
         : `The path exists; this state was not given it. `) +
       enabledHere,

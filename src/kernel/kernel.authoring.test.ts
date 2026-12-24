@@ -6,8 +6,8 @@ import { decide } from "./kernel.js";
 
 /**
  * A table whose authoring mount is `agent`, served writable, beside `reference`,
- * a governed mount a `mounts` list opens. What each state reaches of `agent` is
- * its own `authoring` key and nothing else.
+ * a governed mount a `mounts` list opens. What a session reaches of `agent` is
+ * its workflow's `authoring` key, less what a denial takes away.
  */
 const MOUNTS: MountPrefixes = {
   dirs: ["skills", "reference", "agent"],
@@ -18,31 +18,36 @@ const MOUNTS: MountPrefixes = {
   unsearchable: [],
 };
 
-const SPEC: MachineSpec = {
+/** A workflow with this key, or none, whose `report` state denies the authoring mount. */
+const specWith = (authoring?: "read" | "read_write"): MachineSpec => ({
+  ...(authoring ? { authoring } : {}),
   mounts: { allow_always: ["reference"] },
   states: {
-    inspect: {
+    improve: {
       triggers: { manual: null },
-      authoring: "read",
-      transitions: [{ to: "improve", description: "Something to change." }],
+      transitions: [{ to: "report", description: "Written." }],
     },
-    improve: { authoring: "read_write", transitions: [{ to: "report", description: "Written." }] },
-    report: {},
+    report: { mounts: { forbid: ["agent"] } },
   },
-};
+});
+
+const READS = specWith("read");
+const WRITES = specWith("read_write");
+const KEYLESS = specWith();
 
 const call = (
+  spec: MachineSpec,
   state: string,
   tool: string,
   args: Record<string, unknown>,
   origin?: "agent" | "script" | "runtime",
-  spec: MachineSpec = SPEC,
+  mounts: MountPrefixes = MOUNTS,
 ) =>
   decide(
     WorkflowMachine.fromSpec(spec),
     { kind: "tool-call", state, tool, args, ...(origin ? { origin } : {}) },
     [],
-    MOUNTS,
+    mounts,
     {},
     [],
   );
@@ -50,40 +55,33 @@ const call = (
 const SPEC_FILE = "agent/workflows/order-lookup/workflow.yaml";
 
 describe("decide — the authoring mount", () => {
-  it("is closed in a state that carries no authoring key, and the refusal says which key opens it", () => {
+  it("is closed in a workflow that carries no authoring key, and the refusal says which key opens it", () => {
     for (const tool of ["read_file", "ls", "glob", "grep"]) {
-      const v = call("report", tool, { file_path: SPEC_FILE });
+      const v = call(KEYLESS, "improve", tool, { file_path: SPEC_FILE });
       expect(v.decision, tool).toBe("block");
       expect(v.ruleId, tool).toBe("mount.not-allowed");
     }
-    const v = call("report", "read_file", { file_path: SPEC_FILE });
-    expect(v.reason).toContain("state 'report' does not have");
-    expect(v.reason).toContain("only a state whose spec says 'authoring' reaches it");
+    const v = call(KEYLESS, "improve", "read_file", { file_path: SPEC_FILE });
+    expect(v.reason).toContain("state 'improve' does not have");
+    expect(v.reason).toContain("only a workflow whose spec says 'authoring' reaches it");
     expect(v.reason).toContain("Mounts available here: reference.");
   });
 
-  it("reads where the state says authoring: read, and refuses the write there", () => {
-    expect(call("inspect", "read_file", { file_path: SPEC_FILE }).decision).toBe("allow");
-    expect(call("inspect", "ls", { path: "agent" }).decision).toBe("allow");
-    const v = call("inspect", "write_file", { file_path: SPEC_FILE });
+  it("reads where the workflow says authoring: read, and refuses the write", () => {
+    expect(call(READS, "improve", "read_file", { file_path: SPEC_FILE }).decision).toBe("allow");
+    expect(call(READS, "improve", "ls", { path: "agent" }).decision).toBe("allow");
+    const v = call(READS, "improve", "write_file", { file_path: SPEC_FILE });
     expect(v.decision).toBe("block");
     expect(v.ruleId).toBe("mount.read-only");
-    expect(v.reason).toContain("state 'inspect' may read but not write ('authoring: read')");
+    expect(v.reason).toContain("state 'improve' may read but not write ('authoring: read')");
   });
 
-  it("does not let another state's read_write widen a state that says read", () => {
-    // `improve` asks to write; `inspect` said read, and read is what it has.
-    expect(call("improve", "edit_file", { file_path: "agent/AGENTS.md" }).decision).toBe("allow");
-    expect(call("inspect", "edit_file", { file_path: "agent/AGENTS.md" }).ruleId).toBe(
-      "mount.read-only",
-    );
-  });
-
-  it("writes where the state says authoring: read_write", () => {
-    expect(call("improve", "write_file", { file_path: SPEC_FILE }).decision).toBe("allow");
-    expect(call("improve", "write_file", { file_path: "agent/skills/triage/SKILL.md" }).decision).toBe(
-      "allow",
-    );
+  it("writes where the workflow says authoring: read_write", () => {
+    expect(call(WRITES, "improve", "write_file", { file_path: SPEC_FILE }).decision).toBe("allow");
+    expect(call(WRITES, "improve", "edit_file", { file_path: "agent/AGENTS.md" }).decision).toBe("allow");
+    expect(
+      call(WRITES, "improve", "write_file", { file_path: "agent/skills/triage/SKILL.md" }).decision,
+    ).toBe("allow");
   });
 
   it("is opened by no mounts grant", () => {
@@ -91,60 +89,39 @@ describe("decide — the authoring mount", () => {
       mounts: { allow_always: [{ mount: "agent", access: "read_write" }] },
       states: { lookup: { triggers: { manual: null }, mounts: { allow: ["agent"] } } },
     };
-    const v = call("lookup", "read_file", { file_path: SPEC_FILE }, undefined, spec);
-    expect(v.decision).toBe("block");
-    expect(v.ruleId).toBe("mount.not-allowed");
+    for (const origin of ["agent", "runtime"] as const) {
+      const v = call(spec, "lookup", "read_file", { file_path: SPEC_FILE }, origin);
+      expect(v.decision, origin).toBe("block");
+      expect(v.ruleId, origin).toBe("mount.not-allowed");
+    }
   });
 
   it("loses to a denial, from the state or the workflow", () => {
-    const spec: MachineSpec = {
-      states: {
-        improve: {
-          triggers: { manual: null },
-          authoring: "read_write",
-          mounts: { forbid: ["agent"] },
-        },
-      },
-    };
-    const v = call("improve", "read_file", { file_path: SPEC_FILE }, undefined, spec);
-    expect(v.ruleId).toBe("mount.forbidden");
+    expect(call(WRITES, "report", "read_file", { file_path: SPEC_FILE }).ruleId).toBe("mount.forbidden");
+    const denied: MachineSpec = { ...WRITES, mounts: { forbid_always: ["agent"] } };
+    for (const origin of ["agent", "runtime"] as const) {
+      expect(call(denied, "improve", "read_file", { file_path: SPEC_FILE }, origin).ruleId, origin).toBe(
+        "mount.forbidden",
+      );
+    }
   });
 
-  it("holds a call on runtime authority to the state it is made for, whatever another state asks", () => {
-    // `report` carries no key, though `inspect` and `improve` do: a `file` value it
-    // sets names nothing of the workspace.
-    const keyless = call("report", "read_file", { file_path: SPEC_FILE }, "runtime");
+  it("holds a call on runtime authority to the workflow's key", () => {
+    const keyless = call(KEYLESS, "improve", "read_file", { file_path: SPEC_FILE }, "runtime");
     expect(keyless.ruleId).toBe("mount.not-allowed");
-    expect(keyless.reason).toContain("only a state whose spec says 'authoring' reaches it");
-    expect(call("inspect", "read_file", { file_path: SPEC_FILE }, "runtime").decision).toBe("allow");
-  });
-
-  it("holds the runtime's write to the state's own key too", () => {
-    const v = call("inspect", "write_file", { file_path: SPEC_FILE }, "runtime");
-    expect(v.ruleId).toBe("mount.read-only");
-    expect(v.reason).toContain("('authoring: read')");
-    expect(call("improve", "write_file", { file_path: SPEC_FILE }, "runtime").decision).toBe("allow");
-  });
-
-  it("holds a call on runtime authority to the state's denial as well", () => {
-    const spec: MachineSpec = {
-      states: {
-        improve: { triggers: { manual: null }, authoring: "read_write", mounts: { forbid: ["agent"] } },
-      },
-    };
-    expect(call("improve", "read_file", { file_path: SPEC_FILE }, "runtime", spec).ruleId).toBe("mount.forbidden");
+    expect(keyless.reason).toContain("Only a workflow whose spec says 'authoring' reaches it");
+    expect(call(READS, "improve", "read_file", { file_path: SPEC_FILE }, "runtime").decision).toBe("allow");
+    const write = call(READS, "improve", "write_file", { file_path: SPEC_FILE }, "runtime");
+    expect(write.ruleId).toBe("mount.read-only");
+    expect(write.reason).toContain("('authoring: read')");
+    expect(call(WRITES, "improve", "write_file", { file_path: SPEC_FILE }, "runtime").decision).toBe("allow");
   });
 
   it("stays closed without the key on a table that lists the mount as authoring alone", () => {
     const handBuilt: MountPrefixes = { ...MOUNTS, governed: ["reference"] };
-    const v = decide(
-      WorkflowMachine.fromSpec(SPEC),
-      { kind: "tool-call", state: "report", tool: "read_file", args: { file_path: SPEC_FILE } },
-      [],
-      handBuilt,
-      {},
-      [],
-    );
-    expect(v.ruleId).toBe("mount.not-allowed");
+    for (const origin of ["agent", "runtime"] as const) {
+      const v = call(KEYLESS, "improve", "read_file", { file_path: SPEC_FILE }, origin, handBuilt);
+      expect(v.ruleId, origin).toBe("mount.not-allowed");
+    }
   });
 });

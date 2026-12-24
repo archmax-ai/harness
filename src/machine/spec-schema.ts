@@ -122,13 +122,13 @@ export const mountAccessSchema = z.enum(["read", "read_write"], {
 });
 
 /**
- * What a state may do with the workspace its agent is authored in: `read` opens
- * the host's authoring mounts for reading, `read_write` for writing too where
- * the host serves them writable. Absent, the state reaches none of them.
+ * What a workflow may do with the workspace its agent is authored in: `read`
+ * opens the host's authoring mounts for reading, `read_write` for writing too
+ * where the host serves them writable. Absent, no state reaches them.
  *
- * A state's key is the whole of its access. Nothing at the spec root grants it
- * and no other state's key widens it, so a state that says `read` never writes
- * there, and the states that can change the agent are the ones that say so.
+ * The key is the workflow's: there is one place that says a workflow works on
+ * its own agent, and it holds in every state. `mounts.forbid` takes an
+ * authoring mount away from a state, as it takes any mount away.
  */
 export const authoringAccessSchema = z.enum(["read", "read_write"], {
   error: (issue) =>
@@ -717,7 +717,6 @@ export const machineStateSchema = z
     tools: toolsBlockSchema.optional(),
     skills: skillsBlockSchema.optional(),
     mounts: mountsBlockSchema.optional(),
-    authoring: authoringAccessSchema.optional(),
     requires: z.array(variableName, { error: "must be a list of run-variable names" }).optional(),
     /** Variables this state owns: only it may write them, on any visit. */
     locks: z.array(variableName, { error: "must be a list of run-variable names" }).optional(),
@@ -848,6 +847,7 @@ export const machineSpecSchema = z
     tools: workflowToolsConfigSchema.optional(),
     skills: workflowSkillsConfigSchema.optional(),
     mounts: workflowMountsConfigSchema.optional(),
+    authoring: authoringAccessSchema.optional(),
     tests: workflowTestsConfigSchema.optional(),
     metadata: specMetadataSchema.optional(),
     states: z.record(z.string(), authoredStateSchema, {

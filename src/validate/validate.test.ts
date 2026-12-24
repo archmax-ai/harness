@@ -2385,7 +2385,7 @@ states:
 });
 
 /**
- * A state's `authoring` key against the host's table: whether the workspace
+ * The workflow's `authoring` key against the host's table: whether the workspace
  * declares an authoring mount for it to open, and what that mount lets it do.
  */
 describe("validateWorkflow — authoring", () => {
@@ -2410,96 +2410,85 @@ describe("validateWorkflow — authoring", () => {
   const at = (result: Awaited<ReturnType<typeof validateWorkflow>>, field: string) =>
     result.diagnostics.filter((d) => d.field === field);
 
-  const LOOP = `
+  const loop = (authoring: "read" | "read_write") => `
+authoring: ${authoring}
 mounts:
   allow_always: [reference]
 states:
-  inspect:
-    triggers: { manual: }
-    authoring: read
-    transitions:
-      - to: improve
-        description: Something to change.
   improve:
-    authoring: read_write
+    triggers: { manual: }
 `;
 
-  it("accepts a state that reads and a state that writes the authoring mount", async () => {
-    const result = await validateWith(LOOP);
-    expect(result.valid).toBe(true);
-    expect(result.diagnostics.filter((d) => (d.field ?? "").includes("authoring"))).toEqual([]);
+  it("accepts a workflow that reads and one that writes the authoring mount", async () => {
+    for (const access of ["read", "read_write"] as const) {
+      const result = await validateWith(loop(access));
+      expect(result.valid, access).toBe(true);
+      expect(result.diagnostics.filter((d) => (d.field ?? "").includes("authoring")), access).toEqual([]);
+    }
   });
 
   it("warns that the key opens nothing when the workspace declares no authoring mount", async () => {
-    const result = await validateWith(LOOP, {
+    const result = await validateWith(loop("read_write"), {
       "/skills/": stub(),
       "/reference/": { backend: stub(), governed: true },
     });
     expect(result.valid).toBe(true);
-    const [found] = at(result, "states.improve.authoring");
+    const [found, ...rest] = at(result, "authoring");
+    expect(rest).toEqual([]);
     expect(found?.severity).toBe("warning");
     expect(found?.message).toContain("says 'authoring: read_write'");
     expect(found?.message).toContain("declares no authoring mount");
     expect(found?.message).toContain("'{ backend, authoring: true }'");
-    expect(at(result, "states.inspect.authoring")).toHaveLength(1);
   });
 
   it("warns that read_write writes nothing where the host serves the mount read-only", async () => {
-    const result = await validateWith(LOOP, {
-      ...TABLE,
-      "/agent/": { backend: stub(), authoring: true },
-    });
+    const readOnly = { ...TABLE, "/agent/": { backend: stub(), authoring: true } };
+    const result = await validateWith(loop("read_write"), readOnly);
     expect(result.valid).toBe(true);
-    const [found] = at(result, "states.improve.authoring");
+    const [found] = at(result, "authoring");
     expect(found?.severity).toBe("warning");
     expect(found?.message).toContain("serves its authoring mount read-only (agent)");
-    // Reading it is what `read` asks, so the reading state draws nothing.
-    expect(at(result, "states.inspect.authoring")).toEqual([]);
+    // Reading it is what `read` asks, so a workflow that says read draws nothing.
+    expect(at(await validateWith(loop("read"), readOnly), "authoring")).toEqual([]);
   });
 
   it("warns that read_write writes nothing where a denial leaves only a read-only authoring mount", async () => {
-    // Two authoring mounts: `agent` is written, `reviewed` is read. The state denies the one it could write.
+    // Two authoring mounts: `agent` is written, `reviewed` is read. The workflow denies the one it could write.
     const result = await validateWith(
       `
+authoring: read_write
+mounts:
+  forbid_always: [agent]
 states:
   improve:
     triggers: { manual: }
-    authoring: read_write
-    mounts:
-      forbid: [agent]
 `,
       { ...TABLE, "/reviewed/": { backend: stub(), authoring: true } },
     );
     expect(result.valid).toBe(true);
-    const [found] = at(result, "states.improve.authoring");
+    const [found] = at(result, "authoring");
     expect(found?.severity).toBe("warning");
     expect(found?.message).toContain("serves its authoring mount read-only (reviewed)");
   });
 
-  it("warns that the key opens nothing on a human state, where no agent acts", async () => {
+  it("leaves a state's own denial of the authoring mount alone: the key opens it elsewhere", async () => {
     const result = await validateWith(`
+authoring: read_write
+mounts:
+  allow_always: []
 states:
   improve:
     triggers: { manual: }
-    authoring: read_write
     transitions:
-      - to: approve
-        description: Ready for a person.
-  approve:
-    type: human
-    title: Approve the change
-    instructions: Read the change and decide.
-    authoring: read
-    transitions:
-      - to: improve
-        type: reject
-        description: Change it again.
+      - to: report
+        description: The change is written.
+  report:
+    mounts:
+      forbid: [agent]
 `);
     expect(result.valid).toBe(true);
-    const [found] = at(result, "states.approve.authoring");
-    expect(found?.severity).toBe("warning");
-    expect(found?.message).toContain("is a human state and says 'authoring: read'");
-    expect(at(result, "states.improve.authoring")).toEqual([]);
+    expect(at(result, "authoring")).toEqual([]);
+    expect(at(result, "states.report.mounts.forbid")).toEqual([]);
   });
 
   it("errors on a mounts grant that names the authoring mount, at either level", async () => {
@@ -2519,23 +2508,21 @@ states:
     expect(errors[0]?.message).toContain("'authoring: read' or 'authoring: read_write'");
   });
 
-  it("warns when a denial takes the authoring mount away from a state that asks for it", async () => {
+  it("warns when a workflow-wide denial takes back what the key opens", async () => {
     const result = await validateWith(`
+authoring: read_write
 mounts:
-  allow_always: []
+  forbid_always: [agent]
 states:
   improve:
     triggers: { manual: }
-    authoring: read_write
-    mounts:
-      forbid: [agent]
 `);
-    const [found] = at(result, "states.improve.authoring");
+    const [found] = at(result, "authoring");
     expect(found?.severity).toBe("warning");
-    expect(found?.message).toContain("a 'mounts' denial names every authoring mount");
+    expect(found?.message).toContain("'mounts.forbid_always' names every authoring mount");
   });
 
-  it("warns that forbidding the authoring mount governs nothing in a state without the key", async () => {
+  it("warns that forbidding the authoring mount governs nothing in a workflow without the key", async () => {
     const result = await validateWith(`
 mounts:
   allow_always: []
@@ -2554,10 +2541,10 @@ states:
   it("does not ask a workflow for a root mounts block on account of the authoring mount", async () => {
     const result = await validateWith(
       `
+authoring: read_write
 states:
   improve:
     triggers: { manual: }
-    authoring: read_write
 `,
       { "/skills/": stub(), "/agent/": { backend: stub(), readOnly: false, authoring: true } },
     );
@@ -2578,7 +2565,7 @@ states:
 `);
     const found = result.diagnostics.find((d) => d.message.includes("can only match inside mount 'agent'"));
     expect(found?.severity).toBe("warning");
-    expect(found?.message).toContain("Give this state 'authoring: read' or 'authoring: read_write'");
+    expect(found?.message).toContain("Give this workflow a root 'authoring: read' or 'authoring: read_write'");
   });
 });
 

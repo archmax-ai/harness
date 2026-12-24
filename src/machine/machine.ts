@@ -64,8 +64,8 @@ export type GovernedMounts = readonly string[] | Pick<MountPrefixes, "governed" 
 
 /**
  * {@link GovernedMounts} split by the key that opens each name: the mounts a
- * `mounts` list grants, and the authoring mounts only a state's `authoring`
- * key does.
+ * `mounts` list grants, and the authoring mounts only the workflow's
+ * `authoring` key does.
  */
 function governedNames(mounts: GovernedMounts): {
   grantable: ReadonlySet<string>;
@@ -371,17 +371,16 @@ export class WorkflowMachine {
   // --- Authoring ------------------------------------------------------------------
 
   /**
-   * What `state` may do with the workspace its agent is authored in: its own
-   * `authoring` key, `read` or `read_write`, or `undefined` when it carries
-   * none. The key is the whole of a state's access to the host's authoring
-   * mounts: nothing at the root grants it and no other state's key widens it,
-   * so the states that can change the agent are exactly the ones that say so.
+   * What this workflow may do with the workspace its agent is authored in: the
+   * root's `authoring` key, `read` or `read_write`, or `undefined` when it
+   * carries none. The key holds in every state, and no `mounts` grant stands in
+   * for it; a `mounts` denial still takes an authoring mount away.
    *
    * Tolerant of a malformed value, because `validate` builds a machine from a
    * spec whose schema may have failed: anything but the two accesses is none.
    */
-  authoringAccess(state: string): AuthoringAccess | undefined {
-    const access: unknown = this.spec.states[state]?.authoring;
+  authoringAccess(): AuthoringAccess | undefined {
+    const access: unknown = this.spec.authoring;
     return access === "read" || access === "read_write" ? access : undefined;
   }
 
@@ -448,9 +447,9 @@ export class WorkflowMachine {
    * denial**. Order is declaration order from the frozen spec, so everything
    * rendered from this is byte-stable across the model calls of a turn.
    *
-   * The table's authoring mounts follow, in table order, where the state's own
-   * `authoring` key asks for them (see {@link authoringAccess}); a `mounts`
-   * grant naming one opens nothing. A denial removes them like any other name.
+   * The table's authoring mounts follow, in table order, where the workflow's
+   * `authoring` key opens them (see {@link authoringAccess}); a `mounts` grant
+   * naming one opens nothing. A denial removes them like any other name.
    */
   enabledMounts(state: string, governed: GovernedMounts): string[] {
     const { grantable, authoring } = governedNames(governed);
@@ -458,7 +457,7 @@ export class WorkflowMachine {
       .map((grant) => grant.mount)
       .filter((name) => grantable.has(name));
     const always = this.workflowAlwaysMounts(governed).filter((name) => !own.includes(name));
-    const authored = this.authoringAccess(state) ? authoring : [];
+    const authored = this.authoringAccess() ? authoring : [];
     const denied = new Set(this.forbiddenMounts(state));
     return [...own, ...always, ...authored].filter((name) => !denied.has(name));
   }
@@ -498,13 +497,12 @@ export class WorkflowMachine {
    * An ungoverned mount takes the host's posture in every state: it carries no
    * grant to ask for a write, and only an `access: read` narrows it.
    *
-   * An authoring mount is written where the host serves it writable and this
-   * state's own key says `authoring: read_write`. No grant and no other state
-   * enters into it.
+   * An authoring mount is written where the host serves it writable and the
+   * workflow says `authoring: read_write`. No grant enters into it.
    */
   mountWritable(state: string, name: string, mounts: MountPrefixes): boolean {
     if (!mounts.writable.includes(name)) return false;
-    if (isAuthoringMount(name, mounts)) return this.authoringAccess(state) === "read_write";
+    if (isAuthoringMount(name, mounts)) return this.authoringAccess() === "read_write";
     if (this.mountNarrowedToRead(state, name)) return false;
     return !mounts.governed.includes(name) || this.mountWriteRequested(name);
   }
@@ -544,14 +542,17 @@ export class WorkflowMachine {
    * grants stays out of reach, though one table serves both.
    * Declaration order, `allow_always` first, then each state in spec order.
    *
-   * An authoring mount is never among them: no grant names it, and its key is
-   * a state's own, so nothing about it is decided workflow-wide.
+   * The table's authoring mounts follow where the workflow's `authoring` key
+   * opens them.
    */
   workflowGrantedMounts(governed: GovernedMounts): string[] {
-    const { grantable } = governedNames(governed);
+    const { grantable, authoring } = governedNames(governed);
     const denied = new Set(this.workflowForbiddenMounts());
-    const names = new Set(this.everyMountGrant().map((grant) => grant.mount));
-    return [...names].filter((name) => grantable.has(name) && !denied.has(name));
+    const granted = [...new Set(this.everyMountGrant().map((grant) => grant.mount))].filter((name) =>
+      grantable.has(name),
+    );
+    const authored = this.authoringAccess() ? authoring : [];
+    return [...granted, ...authored].filter((name) => !denied.has(name));
   }
 
   /**
@@ -560,11 +561,11 @@ export class WorkflowMachine {
    * of this workflow asking `read_write`; only a workflow-wide `access: read` (in
    * `mounts.allow_always`) narrows it, since a state's narrowing is that state's
    * surface. An ungoverned mount takes the host's posture unless the workflow
-   * narrows it. An authoring mount has no workflow-wide posture: only a state
-   * whose own key says `authoring: read_write` writes it ({@link mountWritable}).
+   * narrows it. An authoring mount takes the workflow's `authoring` key.
    */
   workflowMountWritable(name: string, mounts: MountPrefixes): boolean {
-    if (!mounts.writable.includes(name) || isAuthoringMount(name, mounts)) return false;
+    if (!mounts.writable.includes(name)) return false;
+    if (isAuthoringMount(name, mounts)) return this.authoringAccess() === "read_write";
     const narrowed = normalizeMountGrants(this.spec.mounts?.allow_always).some(
       (grant) => grant.mount === name && grant.access === "read",
     );
