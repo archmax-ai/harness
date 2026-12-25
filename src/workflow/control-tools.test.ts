@@ -280,15 +280,15 @@ describe("advanceEvidence", () => {
       unsearchable: [],
     };
     const gated = WorkflowMachine.fromSpec({
+      authoring: "read",
       states: {
         a: {
           triggers: { manual: null },
-          mounts: { forbid: ["open"] },
+          mounts: { forbid: ["open", "agent"] },
           transitions: [{ to: "review", description: "Test edge to review." }],
         },
         reader: {
           mounts: { allow: ["reference"] },
-          authoring: "read",
           transitions: [{ to: "review", description: "Test edge to review." }],
         },
         review: { type: "human", title: "Review", transitions: [{ to: "a", type: "approve", description: "Back." }] },

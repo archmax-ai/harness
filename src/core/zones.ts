@@ -34,7 +34,7 @@ export interface MountPrefixes {
    * Names of mounts the host declared `governed`: closed by default, reachable
    * only from the states the spec enables them in (see
    * `WorkflowMachine.enabledMounts`): by a `mounts` list, or for an
-   * {@link authoring} mount by the state's own `authoring` key. A name absent
+   * {@link authoring} mount by the workflow's `authoring` key. A name absent
    * from this list is visible in every state, which is what every table
    * without either flag resolves to.
    */
@@ -42,9 +42,9 @@ export interface MountPrefixes {
   /**
    * Names of the governed mounts the host declared `authoring`: the workspace an
    * agent is authored in (`AGENTS.md`, `workflows/`, `skills/`), served for the
-   * states that work on it. Every name here is also in {@link governed}, so it
-   * is closed by default everywhere a governed mount is. What differs is the
-   * key that opens it: a state's own `authoring`, never a `mounts` list (see
+   * workflows that work on it. Every name here is also in {@link governed}, so
+   * it is closed by default everywhere a governed mount is. What differs is the
+   * key that opens it: the workflow's `authoring`, never a `mounts` list (see
    * `WorkflowMachine.authoringAccess`). Absent on a table that declares none.
    */
   readonly authoring?: readonly string[];
@@ -76,7 +76,7 @@ export function isAuthoringMount(name: string, mounts: MountPrefixes): boolean {
 
 /**
  * The governed mounts a `mounts` list opens: every governed name but the
- * authoring mounts, which only a state's `authoring` key does.
+ * authoring mounts, which only a workflow's `authoring` key does.
  */
 export function grantableMounts(mounts: Pick<MountPrefixes, "governed" | "authoring">): string[] {
   const authoring = mounts.authoring ?? [];

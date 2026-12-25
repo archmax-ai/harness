@@ -21,6 +21,7 @@ how a session moves through the machine, see
 | [`tools`](#toolsallow_always) | the workflow-wide tool grant (`allow_always`) and denial (`forbid_always`) |
 | [`skills`](#skillsallow_always--skillsforbid_always-root) | the skills every state enables, and the ones no state may |
 | [`mounts`](#mountsallow_always--mountsforbid_always-root) | the governed mounts every state reaches, and the ones no state may |
+| [`authoring`](#authoring-working-on-the-agents-own-workspace) | whether the workflow reads (`read`) or reads and writes (`read_write`) the workspace the agent is authored in |
 | [`metadata`](#metadata-host-data) | host data the runtime never reads |
 | [`states`](#states) | the states, keyed by slug |
 
@@ -132,7 +133,6 @@ states:
 | [`tools`](#toolsallow-closed-by-default-governance) | this state's tool grants (`allow`) and denials (`forbid`) |
 | [`skills`](#skillsallow_always--skillsallow-capability-governance-by-slug) | the skills this state adds (`allow`) or denies (`forbid`) |
 | [`mounts`](#mountsallow_always--mountsallow-which-states-reach-a-mount) | the governed mounts this state adds (`allow`) or denies (`forbid`) |
-| [`authoring`](#authoring-working-on-the-agents-own-workspace) | whether this state reads (`read`) or reads and writes (`read_write`) the workspace the agent is authored in |
 | `requires` | the variables that must be set before the session leaves this state (see [session variables](/guides/workflow-machine/#session-variables)) |
 | [`locks`](#locks) | the variables only this state may write |
 | [`on_error`](#on_error) | the state a failure here routes to |
@@ -730,75 +730,6 @@ child session it delegates to, naming the workflow that declared it.
 
 Any root block silences that last one. Write `mounts: { allow_always: [] }` to
 say a workflow reaches none.
-
-### `authoring`: working on the agent's own workspace
-
-An agent cannot read the workspace it is authored in: `workflows/` is the
-runtime's alone, and `AGENTS.md` and `skills/` are read-only. A state that is
-meant to work on those files, to review a workflow or to improve one, says so
-with one key:
-
-```yaml
-states:
-  inspect:
-    authoring: read          # reads AGENTS.md, workflows/ and skills/
-  improve:
-    authoring: read_write    # and changes them
-  report: {}                 # no key: the files are closed here
-```
-
-| Value | The state |
-| --- | --- |
-| absent | reaches none of the workspace's authoring files |
-| `read` | reads them |
-| `read_write` | reads and writes them, where the host serves them writable |
-
-The key belongs to a state. The spec root has none, and a state's key is the
-whole of its access: `read` never writes, whatever another state of the workflow
-says, so the states that can change the agent are the ones that carry
-`read_write`.
-
-The files are where the host put them. A host declares a mount
-`{ backend, authoring: true }` under a key of its choosing (see [the wiring
-API](/reference/public-api/#authored-mounts-what-the-agent-may-read)), and the
-"Current state" block names that mount, what the state may do there and what it
-holds. What a write means is the host's decision too: it lands in whatever the
-mount's backend is. Where that is a draft the host applies later, a session
-keeps running on what it started with. Where it is the files sessions run on,
-the runtime reads them as it goes: a session takes its next turn under the
-`workflow.yaml` in force then, and a code state runs its script as it stands
-when the state is entered, so a state that writes there changes what its own
-session runs next.
-
-An authoring mount is a governed mount in every other respect:
-
-- It is closed and hidden in a state without the key, and the refusal
-  (`mount.not-allowed`) says which key opens it.
-- A write from a state that says `read` is refused as `mount.read-only`; a write
-  into one the host serves read-only is `zone.read-only`.
-- `mounts.forbid` and `mounts.forbid_always` take it away like any other mount,
-  and a denial beats the key.
-- No `mounts.allow` or `mounts.allow_always` entry opens it.
-- A write there is checked against the state's `tools` rules like any other
-  path. A `paths` entry narrows only the tool it names, so to hold a state to
-  some of the files, scope every writing tool it has (`write_file`,
-  `edit_file`, `move_file`, `copy_file`, `remove_file`) or forbid the ones it
-  does not need.
-- A grader and a code state answer to their own state's key, and so does what
-  the runtime does for a state: a `file` value names a path in an authoring
-  mount only in a state whose own key reads it, and an advance attaches
-  evidence from there only in such a state. Another state's key opens neither.
-
-`archmax validate` reports, given the host's table:
-
-- an **error** for a `mounts` grant that names an authoring mount;
-- a warning for a state whose `authoring` key opens nothing, because it is a
-  human state, the workspace declares no authoring mount, or a denial names
-  every one;
-- a warning for `authoring: read_write` where every authoring mount left to the
-  state is served read-only;
-- a warning for a `mounts.forbid` on an authoring mount in a state without the
-  key.
 
 ### `type`
 
@@ -1466,6 +1397,76 @@ are covered in full under
 [`mounts.allow_always` /
 `mounts.allow`](#mountsallow_always--mountsallow-which-states-reach-a-mount)
 above.
+
+### `authoring`: working on the agent's own workspace
+
+An agent cannot read the workspace it is authored in: `workflows/` is the
+runtime's alone, and `AGENTS.md` and `skills/` are read-only. A workflow that is
+meant to work on those files, to review another workflow or to improve one, says
+so with one key at the root:
+
+```yaml
+authoring: read_write         # AGENTS.md, workflows/ and skills/, read and changed
+```
+
+| Value | The workflow |
+| --- | --- |
+| absent | reaches none of the workspace's authoring files |
+| `read` | reads them |
+| `read_write` | reads and writes them, where the host serves them writable |
+
+The key holds in every state. A state that should not have the files denies the
+mount like any other, with `mounts.forbid`:
+
+```yaml
+authoring: read_write
+states:
+  improve:
+    triggers: { manual: }
+    transitions:
+      - { to: report, description: The change is written. }
+  report:
+    mounts:
+      forbid: [agent]         # the host's name for the mount
+```
+
+The files are where the host put them. A host declares a mount
+`{ backend, authoring: true }` under a key of its choosing (see [the wiring
+API](/reference/public-api/#authored-mounts-what-the-agent-may-read)), and the
+"Current state" block names that mount, what the state may do there and what it
+holds. What a write means is the host's decision too: it lands in whatever the
+mount's backend is. Where that is a draft the host applies later, a session
+keeps running on what it started with. Where it is the files sessions run on,
+the runtime reads them as it goes: a session takes its next turn under the
+`workflow.yaml` in force then, and a code state runs its script as it stands
+when the state is entered, so a workflow that writes there changes what its own
+session runs next.
+
+An authoring mount is a governed mount in every other respect:
+
+- It is closed and hidden in a workflow without the key, and the refusal
+  (`mount.not-allowed`) says which key opens it.
+- A write from a workflow that says `read` is refused as `mount.read-only`; a
+  write into one the host serves read-only is `zone.read-only`.
+- `mounts.forbid` and `mounts.forbid_always` take it away like any other mount,
+  and a denial beats the key.
+- No `mounts.allow` or `mounts.allow_always` entry opens it.
+- A write there is checked against the state's `tools` rules like any other
+  path. A `paths` entry narrows only the tool it names, so to hold a state to
+  some of the files, scope every writing tool it has (`write_file`,
+  `edit_file`, `move_file`, `copy_file`, `remove_file`) or forbid the ones it
+  does not need.
+- A child session answers to its own workflow's key. A caller that says
+  `read_write` opens nothing for the workflow it calls.
+
+`archmax validate` reports, given the host's table:
+
+- an **error** for a `mounts` grant that names an authoring mount;
+- a warning for a key that opens nothing, because the workspace declares no
+  authoring mount or `mounts.forbid_always` names every one;
+- a warning for `authoring: read_write` where every authoring mount left to the
+  workflow is served read-only;
+- a warning for a denial of an authoring mount in a workflow without the key.
 
 ### `tools.forbid_always` / `tools.forbid`: denial
 

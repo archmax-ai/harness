@@ -9,6 +9,20 @@ Newest first. Each section says what changed and links to the guide that describ
 as it is today; the guides themselves describe only the present. Every release also has
 [GitHub release notes](https://github.com/archmax-ai/harness/releases) listing its pull requests.
 
+## 2.11.0
+
+`authoring` is the workflow's key.
+
+- **Breaking: the key moves to the spec root.** `authoring: read` or `authoring: read_write` beside
+  `mounts` opens the agent's own files to the whole workflow. On a state it is an unknown key and
+  a load error: move it to the root, and where a state should not have the files, deny the mount
+  there with `mounts: { forbid: [<mount>] }`. See
+  [`authoring`](/reference/machine-spec/#authoring-working-on-the-agents-own-workspace).
+- **Runtime authority follows it.** A `file` value names a path in an authoring mount wherever the
+  workflow's key reads it, decided for the workflow as it is for a granted mount.
+- `WorkflowMachine.authoringAccess()` takes no state. `workflowGrantedMounts` and
+  `workflowMountWritable` answer for authoring mounts too.
+
 ## 2.10.0
 
 A state can work on the workspace its agent is authored in.
@@ -22,7 +36,7 @@ A state can work on the workspace its agent is authored in.
   marking the mount. Only a state's `authoring` key opens it, never a `mounts` list, and the
   backend decides whether a write lands in a draft or in the live files. `validate` reports a key
   with no such mount to open and a `mounts` grant that names one. See
-  [letting a state work on the workspace](/guides/authoring-plane/#letting-a-state-work-on-the-workspace).
+  [letting a workflow work on the workspace](/guides/authoring-plane/#letting-a-workflow-work-on-the-workspace).
 - **Evidence is held to the attaching state's mounts.** `archmax_advance` refuses an `evidence`
   path under a mount the state does not have, a governed mount it was not granted and a denied
   one included, so an approver is shown nothing the state was kept from. See

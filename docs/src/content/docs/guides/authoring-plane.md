@@ -171,15 +171,15 @@ Handing the authoring backend to a **writable** mount fails assembly with
 edit the machine that governs it, which no downstream rule could undo. A
 *read-only* mount may share the backend safely, because a mount key that starts
 with a plane prefix is refused at assembly anyway. So may a mount declared
-`authoring: true`, which only a state whose spec says `authoring: read_write`
-writes (see [below](#letting-a-state-work-on-the-workspace)).
+`authoring: true`, which only a workflow whose spec says `authoring: read_write`
+writes (see [below](#letting-a-workflow-work-on-the-workspace)).
 
-## Letting a state work on the workspace
+## Letting a workflow work on the workspace
 
 Some workflows exist to work on the agent itself: one reviews a workflow's
 spec, another rewrites `AGENTS.md` after reading how the last sessions went.
-Mounting `workflows/` would open it to every state, which is why that key is
-refused. Two declarations open it to the states that need it instead.
+Mounting `workflows/` would open it to every workflow, which is why that key is
+refused. Two declarations open it to the workflows that need it instead.
 
 The host serves the files under a key of its own and marks the mount:
 
@@ -197,20 +197,15 @@ const agent = await createAgent({
 });
 ```
 
-The spec says which states reach it, and how:
+The spec says whether the workflow reaches it, and how:
 
 ```yaml
-states:
-  inspect:
-    authoring: read          # reads agent/workflows/**, agent/AGENTS.md, agent/skills/**
-  improve:
-    authoring: read_write    # and edits them
-  report: {}                 # closed again
+authoring: read_write    # reads and edits agent/workflows/**, agent/AGENTS.md, agent/skills/**
 ```
 
-A state's own key is the whole of its access. A state without the key cannot
-see the mount, a state that says `read` cannot write it whatever another state
-says, and no `mounts` list opens it. See
+`authoring: read` reads them and changes nothing. A workflow without the key
+cannot see the mount, and no `mounts` list opens it. A state that should not
+have it denies it with `mounts: { forbid: [agent] }`. See
 [`authoring`](/reference/machine-spec/#authoring-working-on-the-agents-own-workspace).
 
 Which backend you mount decides what a write does:
@@ -221,7 +216,7 @@ Which backend you mount decides what a write does:
 - **The live files.** The change is in force at once, and not only for the
   next session: the runtime reads the workspace as it goes, so the session that
   wrote it takes its next turn under the edited `workflow.yaml` and runs an
-  edited code-state script the next time that state is entered. A state with
+  edited code-state script the next time that state is entered. A workflow with
   `authoring: read_write` on live files can therefore rewrite the machine that
   governs it. Serve a draft unless that is what you want.
 

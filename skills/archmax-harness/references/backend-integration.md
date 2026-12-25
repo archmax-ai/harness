@@ -278,7 +278,7 @@ values or error text. The guide lists every attribute:
   declared otherwise. `governed: true` hands the spec's `mounts` lists the decision of
   which states reach a mount. `authoring: true` marks the mount that serves the
   workspace itself (`AGENTS.md`, `workflows/`, `skills/`, under a key you choose): only a
-  state whose spec says `authoring: read` or `authoring: read_write` reaches it, and your
+  workflow whose spec says `authoring: read` or `authoring: read_write` reaches it, and your
   backend decides whether a write lands in a draft or in the live files. A key over a
   session zone or `workflows/` throws `MountCollisionError`. Pass the same table to `validateWorkflow({ mounts })` so that
   validation checks the spec's mount names.

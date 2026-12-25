@@ -56,7 +56,7 @@ The workspace router SHALL canonicalize every path before routing it: a leading 
 
 Authored content SHALL reach the agent only through the `workspace.mounts` route table the consumer composes — key to backend, or `{ backend, readOnly, governed, authoring, searchable }` — never through inspection of the workspace or a built-in list of directory names. A key ending in `/` SHALL be a **directory mount**, expressed as a composite route with its prefix stripped before delegation and re-applied to result paths; a key without a trailing slash (`/AGENTS.md`) SHALL be an **exact-path file mount**, routed by the workspace router so `AGENTS.md.bak` is not captured. Keys SHALL be normalized (one leading slash, collapsed separators) so equivalent spellings name one mount. A backend rooted at the mounted directory SHALL need no adaptation; the exported `mountSubtree(backend, prefix)` SHALL rebase one backend serving several mounts, mapping paths in both directions so results are never double-prefixed. Authored paths SHALL be addressed exactly as authors write them (`skills/order-data/assets/orders.json`).
 
-A mount declared `governed: true` SHALL be visible to a state only where the spec's `mounts` lists enable it (see `governance`); a mount declared `authoring: true` SHALL be visible only where the state's own `authoring` key asks for it (see "A mount may be declared an authoring mount"); a mount declared neither SHALL be visible in every state, so a consumer that marks nothing composes exactly the workspace it composes today. The consumer owns which backend serves a mount, its write posture, whether it is governed and whether it is searchable; the spec owns which states enable it, and whether each of those states may write there. Neither SHALL be inferred from the other. `readOnly` SHALL be a **ceiling** rather than a default: a governed mount the consumer serves writable SHALL be written only by a workflow whose own grants ask `access: read_write` for it, a spec grant may narrow it to reads in a state (`access: read`), and no grant SHALL open one the consumer serves read-only.
+A mount declared `governed: true` SHALL be visible to a state only where the spec's `mounts` lists enable it (see `governance`); a mount declared `authoring: true` SHALL be visible only where the workflow's `authoring` key asks for it (see "A mount may be declared an authoring mount"); a mount declared neither SHALL be visible in every state, so a consumer that marks nothing composes exactly the workspace it composes today. The consumer owns which backend serves a mount, its write posture, whether it is governed and whether it is searchable; the spec owns which states enable it, and whether each of those states may write there. Neither SHALL be inferred from the other. `readOnly` SHALL be a **ceiling** rather than a default: a governed mount the consumer serves writable SHALL be written only by a workflow whose own grants ask `access: read_write` for it, a spec grant may narrow it to reads in a state (`access: read`), and no grant SHALL open one the consumer serves read-only.
 
 A directory mount declared `searchable: false` SHALL be a mount the runtime never searches on its own initiative (see "Search dispatch honours a mount's search posture"); a mount not so declared SHALL be searchable, which is what every table without the flag resolves to. The resolved mount SHALL carry the posture, and the names of unsearchable directory mounts SHALL arrive as `MountPrefixes.unsearchable`. On a file mount the flag SHALL be ignored — a file is never searched as a tree — and the name SHALL NOT appear in `MountPrefixes.unsearchable`. Search posture SHALL NOT be a governance concern: the kernel, the listing redaction and `archmax validate` SHALL neither read it nor report on it.
 
@@ -1078,9 +1078,9 @@ under `"whole"` is not migrated.
 ### Requirement: A mount may be declared an authoring mount
 
 A consumer MAY declare a mount `authoring: true`, under a key of its choosing, to serve the
-workspace an agent is authored in (its `AGENTS.md`, `workflows/` and `skills/`) to the states that
-work on it. An authoring mount SHALL be governed whatever its `governed` flag says, and the spec's
-`mounts` lists SHALL NOT open it: a state reaches it through its own `authoring` key (see
+workspace an agent is authored in (its `AGENTS.md`, `workflows/` and `skills/`) to the workflows
+that work on it. An authoring mount SHALL be governed whatever its `governed` flag says, and the spec's
+`mounts` lists SHALL NOT open it: a workflow reaches it through its `authoring` key (see
 `governance`). The resolved names SHALL arrive as `MountPrefixes.authoring` and also in
 `MountPrefixes.governed`; a table that declares none resolves to an empty `authoring` list, and a
 hand-built `MountPrefixes` without the field SHALL be read as declaring none.
@@ -1107,4 +1107,4 @@ the one writable mount that may be served by the same backend instance as the au
 #### Scenario: A table without one
 
 - **WHEN** a consumer's table declares no mount `authoring: true`
-- **THEN** `MountPrefixes.authoring` is empty and a state's `authoring` key opens nothing
+- **THEN** `MountPrefixes.authoring` is empty and an `authoring` key opens nothing

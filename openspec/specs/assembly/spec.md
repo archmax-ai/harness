@@ -104,7 +104,7 @@ Assembly SHALL refuse, before any model call, each of: a host tool in `tools` wh
 #### Scenario: Authoring backend behind a writable authoring mount
 
 - **WHEN** a `workspace.mounts` entry is declared `{ readOnly: false, authoring: true }` and its backend is the authoring backend
-- **THEN** assembly succeeds, and the mount is closed in every state whose spec carries no `authoring` key
+- **THEN** assembly succeeds, and the mount is closed to a workflow whose spec carries no `authoring` key
 
 #### Scenario: A host tool shadowing a file operation
 

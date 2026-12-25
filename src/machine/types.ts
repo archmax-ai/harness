@@ -104,9 +104,9 @@ export type SkillsBlock = z.infer<typeof skillsBlockSchema>;
 export type MountAccess = z.infer<typeof mountAccessSchema>;
 
 /**
- * What a state may do with the workspace its agent is authored in, through the
- * mounts the host declared `authoring`: `read`, or `read_write` where the host
- * serves them writable. The state's own key is the whole of its access.
+ * What a workflow may do with the workspace its agent is authored in, through
+ * the mounts the host declared `authoring`: `read`, or `read_write` where the
+ * host serves them writable. Said once, at the spec root, for every state.
  */
 export type AuthoringAccess = z.infer<typeof authoringAccessSchema>;
 

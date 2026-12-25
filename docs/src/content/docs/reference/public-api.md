@@ -654,7 +654,7 @@ const agent = await createAgent({
     "/policies/": mountSubtree(myS3Backend, "policies"),          // one backend, many mounts
     "/catalogs/eu/": { backend: euCatalog, governed: true },       // per-state, and nested
     "/contracts/": { backend: sharePoint, governed: true, searchable: false }, // browse, never fan out
-    "/agent/": { backend: draft, readOnly: false, authoring: true }, // the workspace itself, for states that say `authoring`
+    "/agent/": { backend: draft, readOnly: false, authoring: true }, // the workspace itself, for workflows that say `authoring`
   } },
 });
 ```
@@ -682,19 +682,19 @@ const agent = await createAgent({
 
   | Reader | Answers |
   | --- | --- |
-  | `enabledMounts(state, prefixes)` | which governed mounts the state reaches, authoring mounts included where its `authoring` key asks |
-  | `mountWritable(state, name, prefixes)` | whether it may write there: a governed mount only where a grant of this workflow asks `read_write`, an authoring mount only where the state says `authoring: read_write` |
+  | `enabledMounts(state, prefixes)` | which governed mounts the state reaches, authoring mounts included where the workflow's `authoring` key asks |
+  | `mountWritable(state, name, prefixes)` | whether it may write there: a governed mount only where a grant of this workflow asks `read_write`, an authoring mount only where the workflow says `authoring: read_write` |
   | `forbiddenMounts(state)` | what is denied while that state is active, from either level |
   | `workflowForbiddenMounts()` | what `forbid_always` denies in every state |
-  | `authoringAccess(state)` | the state's own `authoring` key: `read`, `read_write` or `undefined` |
+  | `authoringAccess()` | the workflow's `authoring` key: `read`, `read_write` or `undefined` |
   | `mountReachable(state, name, prefixes)` | whether the state reaches the mount at all: no denial names it, and a governed or authoring mount is among those it enables |
 
   `enabledMounts`, `workflowAlwaysMounts` and `workflowGrantedMounts` take the
   table's prefixes (`GovernedMounts`). Pass the prefixes: a bare list of governed
   names still works, but it stands for a table with no authoring mount, so an
   authoring mount in it would be read as one a `mounts` list opens.
-  `workflowGrantedMounts` never names an authoring mount, because nothing about
-  one is decided workflow-wide.
+  `workflowGrantedMounts` answers for a call on runtime authority, and names an
+  authoring mount where the workflow's `authoring` key opens it.
 
   `readOnly` is a **ceiling** the spec cannot lift. A governed mount you serve
   writable is written only by a workflow whose own grants ask
@@ -706,13 +706,13 @@ const agent = await createAgent({
   [`mounts.allow_always` /
   `mounts.allow`](/reference/machine-spec/#mountsallow_always--mountsallow-which-states-reach-a-mount).
 - A mount declared **`authoring: true`** serves the workspace the agent is
-  authored in (its `AGENTS.md`, `workflows/` and `skills/`) to the states that
-  work on it. It is governed, and by a key of its own: a state reaches it only
+  authored in (its `AGENTS.md`, `workflows/` and `skills/`) to the workflows that
+  work on it. It is governed, and by a key of its own: a workflow reaches it only
   where its spec says [`authoring: read` or
   `authoring: read_write`](/reference/machine-spec/#authoring-working-on-the-agents-own-workspace),
-  and writes it only where the state says `read_write` and you serve it
-  writable. No `mounts` list opens it, and one state's key never widens
-  another's.
+  and writes it only where that key says `read_write` and you serve it
+  writable. No `mounts` list opens it, and a state closes it for itself with
+  `mounts.forbid`.
 
   You choose the key and the backend. The backend decides what a write means:
   serve a draft you apply later and a session keeps running on what it started

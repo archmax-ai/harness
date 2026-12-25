@@ -85,14 +85,14 @@ export interface WorkspaceContextOptions {
  * mount edit the machine that governs it, which no downstream rule can undo — so
  * it is refused at assembly rather than diagnosed later. A mount declared
  * `authoring: true` is the one writable route the authoring backend may take:
- * it is closed in every state whose spec does not say `authoring`.
+ * it is closed in every workflow whose spec does not say `authoring`.
  */
 export class AuthoringBackendExposedError extends Error {
   constructor(readonly key: string) {
     super(
       `Mount '${key}' is writable and is served by the same backend as the authoring backend. ` +
         `The authoring backend must not be agent-writable — mount a different backend, declare ` +
-        `the mount read-only, or declare it 'authoring: true' so only a state whose spec says ` +
+        `the mount read-only, or declare it 'authoring: true' so only a workflow whose spec says ` +
         `'authoring: read_write' writes it.`,
     );
     this.name = "AuthoringBackendExposedError";

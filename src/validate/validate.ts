@@ -212,7 +212,7 @@ export async function validateWorkflow(
   );
 
   validateMounts(machine, spec, specFile, add, mountPrefixes);
-  validateAuthoring(machine, spec, specFile, add, mountPrefixes);
+  validateAuthoring(machine, specFile, add, mountPrefixes);
 
   for (const [slug, declared] of Object.entries(states)) {
     // A bare `done:` is YAML null; the schema reads it as an empty state, and so
@@ -588,7 +588,7 @@ async function validateSkills(
  * `forbid_always` name some list also grants.
  *
  * A grant naming an **authoring** mount is an error too: no list opens one, so
- * the state would reach less than the document says. Its key is the state's own
+ * the state would reach less than the document says. Its key is the workflow's
  * `authoring` (see {@link validateAuthoring}).
  */
 function validateMounts(
@@ -600,8 +600,8 @@ function validateMounts(
 ): void {
   const known = [...mounts.dirs, ...mounts.files];
   const knownList = known.length > 0 ? known.join(", ") : "(the workspace mounts none)";
-  // An authoring mount is governed, but by a state's `authoring` key, so no
-  // list is told to name it.
+  // An authoring mount is governed, but by the workflow's `authoring` key, so
+  // no list is told to name it.
   const grantable = grantableMounts(mounts);
   const governedList = grantable.length > 0 ? grantable.join(", ") : "(the workspace governs none)";
 
@@ -648,8 +648,8 @@ function validateMounts(
         "error",
         `${where}'${field}' names mount '${grant.mount}', which the workspace declares an ` +
           `authoring mount: it holds the workspace the agent is authored in, and no 'mounts' ` +
-          `list opens it. Drop the entry and give the state that works on those files ` +
-          `'authoring: read' or 'authoring: read_write'.`,
+          `list opens it. Drop the entry and give the workflow a root 'authoring: read' or ` +
+          `'authoring: read_write'.`,
         { file: specFile, field },
       );
       return false;
@@ -704,11 +704,11 @@ function validateMounts(
     for (const name of forbid) {
       if (!mounts.governed.includes(name)) continue;
       if (isAuthoringMount(name, mounts)) {
-        if (machine.authoringAccess(slug) !== undefined) continue;
+        if (machine.authoringAccess() !== undefined) continue;
         add(
           "warning",
           `${where}forbids the authoring mount '${name}', which nothing enables here — the ` +
-            `state carries no 'authoring' key — so the entry governs nothing.`,
+            `workflow carries no 'authoring' key — so the entry governs nothing.`,
           { file: specFile, field: `${at}.forbid` },
         );
         continue;
@@ -741,71 +741,52 @@ function validateMounts(
 }
 
 /**
- * A state's `authoring` key against the workspace's authoring mounts: the only
- * place an author is told the key opens nothing, or less than it asks.
+ * The workflow's `authoring` key against the workspace's authoring mounts: the
+ * only place an author is told the key opens nothing, or less than it asks.
  *
  * Every finding is a warning, in the family of an inert mount grant: the table
  * is the host's wiring, and a workflow may be authored against one workspace
- * and validated in another. A human state has no agent to act on the key. A
- * workspace that declares no authoring mount gives the key nothing to open, and
- * so does a state whose denials take every authoring mount away again. Where
- * every authoring mount left to the state is served read-only, `read_write` has
- * nothing to write, the host's posture being the ceiling.
+ * and validated in another. A workspace that declares no authoring mount gives
+ * the key nothing to open, and `mounts.forbid_always` can take every authoring
+ * mount away again. Where every authoring mount left is served read-only,
+ * `read_write` has nothing to write, the host's posture being the ceiling.
  */
-function validateAuthoring(
-  machine: WorkflowMachine,
-  spec: MachineSpec,
-  specFile: string,
-  add: Add,
-  mounts: MountPrefixes,
-): void {
+function validateAuthoring(machine: WorkflowMachine, specFile: string, add: Add, mounts: MountPrefixes): void {
+  const access = machine.authoringAccess();
+  if (access === undefined) return;
+  const at = { file: specFile, field: "authoring" };
   const authoring = mounts.authoring ?? [];
-  for (const slug of Object.keys(spec.states)) {
-    const access = machine.authoringAccess(slug);
-    if (access === undefined) continue;
-    const field = `states.${slug}.authoring`;
-    if (machine.isHumanState(slug)) {
-      add(
-        "warning",
-        `State '${slug}' is a human state and says 'authoring: ${access}'. No agent acts ` +
-          `there, so the key opens nothing. Drop it, or put it on the state that works on ` +
-          `the agent's files.`,
-        { file: specFile, field },
-      );
-      continue;
-    }
-    if (authoring.length === 0) {
-      add(
-        "warning",
-        `State '${slug}' says 'authoring: ${access}', but the workspace declares no authoring ` +
-          `mount, so the key opens nothing. The host serves the workspace an agent is authored ` +
-          `in by declaring a mount '{ backend, authoring: true }'.`,
-        { file: specFile, field },
-      );
-      continue;
-    }
-    const denied = new Set(machine.forbiddenMounts(slug));
-    const open = authoring.filter((name) => !denied.has(name));
-    if (open.length === 0) {
-      add(
-        "warning",
-        `State '${slug}' says 'authoring: ${access}', but a 'mounts' denial names every ` +
-          `authoring mount of the workspace (${authoring.join(", ")}), so the key opens nothing ` +
-          `here. A denial beats every grant; drop one of the two.`,
-        { file: specFile, field },
-      );
-      continue;
-    }
-    if (access === "read_write" && !open.some((name) => mounts.writable.includes(name))) {
-      add(
-        "warning",
-        `State '${slug}' says 'authoring: read_write', but the workspace serves its authoring ` +
-          `mount read-only (${open.join(", ")}), so the state reads there and writes ` +
-          `nothing — the host's write posture is the ceiling. Say 'authoring: read', or have ` +
-          `the host mount it '{ readOnly: false }'.`,
-        { file: specFile, field },
-      );
-    }
+  if (authoring.length === 0) {
+    add(
+      "warning",
+      `This workflow says 'authoring: ${access}', but the workspace declares no authoring ` +
+        `mount, so the key opens nothing. The host serves the workspace an agent is authored ` +
+        `in by declaring a mount '{ backend, authoring: true }'.`,
+      at,
+    );
+    return;
+  }
+  const denied = new Set(machine.workflowForbiddenMounts());
+  const open = authoring.filter((name) => !denied.has(name));
+  if (open.length === 0) {
+    add(
+      "warning",
+      `This workflow says 'authoring: ${access}', but 'mounts.forbid_always' names every ` +
+        `authoring mount of the workspace (${authoring.join(", ")}), so the key opens nothing. ` +
+        `A denial beats every grant; drop one of the two.`,
+      at,
+    );
+    return;
+  }
+  if (access === "read_write" && !open.some((name) => mounts.writable.includes(name))) {
+    add(
+      "warning",
+      `This workflow says 'authoring: read_write', but the workspace serves its authoring ` +
+        `mount read-only (${open.join(", ")}), so its states read there and write nothing — ` +
+        `the host's write posture is the ceiling. Say 'authoring: read', or have the host ` +
+        `mount it '{ readOnly: false }'.`,
+      at,
+    );
   }
 }
 
@@ -987,7 +968,7 @@ function validateStateGovernance(
         const owner = mountNameOfPattern(pattern, mountPrefixes);
         if (owner == null || !mountPrefixes.governed.includes(owner) || enabled.has(owner)) continue;
         const open = isAuthoringMount(owner, mountPrefixes)
-          ? `Give this state 'authoring: read' or 'authoring: read_write'`
+          ? `Give this workflow a root 'authoring: read' or 'authoring: read_write'`
           : `Add '${owner}' to this state's 'mounts.allow' (or the workflow's 'mounts.allow_always')`;
         add(
           "warning",
