@@ -33,6 +33,7 @@ states:
     type: human
     summary: A person checks the comparison.
     instructions: Check that the larger order was named correctly.
+    approvers: [reviewer@example.com]
     transitions:
       - to: done
         type: approve

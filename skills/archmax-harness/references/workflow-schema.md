@@ -1,39 +1,20 @@
 # `workflow.yaml` reference
 
-Load this when you write or edit a `workflow.yaml`. It holds every key, the rules the
-machine enforces, and governance. How grader and code states run, and how to write
-scripts, is in [`code-states-and-scripts.md`](code-states-and-scripts.md). Cases are in
-[`cases.md`](cases.md).
+Load this when you write or edit a `workflow.yaml`. Scripts and grader criteria are in
+[`code-states-and-scripts.md`](code-states-and-scripts.md), cases in [`cases.md`](cases.md).
 
-The schema is strict: an unknown key anywhere is a load error that names the key. The
-one free slot is `metadata`. A trigger declaration also keeps a host's own keys, with a
-warning.
+The schema is strict: an unknown key is a load error that names it. Only `metadata` is
+free, and a trigger declaration keeps a host's own keys with a warning.
 
-## Contents
-
-- [The skeleton](#the-skeleton)
-- [Files](#files)
-- [Root keys](#root-keys)
-- [State keys](#state-keys)
-- [Transitions and what the agent sees](#transitions-and-what-the-agent-sees)
-- [Triggers and signatures](#triggers-and-signatures)
-- [Variables](#variables)
-- [Tool governance](#tool-governance)
-- [Skill governance](#skill-governance)
-- [Mount governance](#mount-governance)
-- [Working on the agent's own workspace](#working-on-the-agents-own-workspace)
-- [Moving, parking and failing](#moving-parking-and-failing)
-- [Budgets and `on_error`](#budgets-and-on_error)
-- [Sub-workflows](#sub-workflows)
-- [Models](#models)
-- [Prompt economy](#prompt-economy)
-- [Removed keys](#removed-keys)
-- [Paths and zones](#paths-and-zones)
+Sections: The skeleton · Root keys · State keys · Human states · Transitions · Triggers and
+signatures · Variables · Tool governance · Skill governance · Mount governance · Working on
+the agent's own workspace · Moving, parking and failing · Budgets and `on_error` ·
+Sub-workflows · Models · Removed keys · Paths and zones
 
 ## The skeleton
 
-Every key, in a workflow that validates clean. Start a new workflow from it and delete
-what you do not need.
+A workflow with every key, which validates clean. Start from it and delete what you do not
+need.
 
 ```yaml
 title: Refund desk                 # a label; the directory name is the workflow's slug
@@ -41,26 +22,26 @@ instructions: |-                   # rules for the whole session (a warning when
   Decide only from records you have read; never guess an order.
 
   Write every file under scratchpad/.
-runtime: { engine: archmax-harness, version: "3" }   # "3" is the only contract; omit the block for it
+runtime: { engine: archmax-harness, version: "3" }
 disabled: false                    # true: no new turns start; parked sessions still finish
 settings:
   model: gpt-5-mini                # the model id every state runs on; overrides ARCHMAX_MODEL
   timeoutMs: 15000                 # per sandbox evaluation: one archmax_run call, one code-state script
-  memoryLimitBytes: 67108864       # sandbox memory
+  memoryLimitBytes: 67108864
   maxPtcCalls: 200                 # tools.* calls per evaluation
   maxResultChars: 20000            # characters of an evaluation's result
-  wholeGraph: false                # true: every state in a cached workflow map, so the agent can plan
+  wholeGraph: false                # true: show the agent a map of every state
 tests:                             # the case suite
   maxConcurrency: 1                # only 1 is accepted
-  caseTimeoutMs: 120000            # wall clock per case
+  caseTimeoutMs: 120000
   judge: {}                        # required by grade: ({} = the env model, or { model, modelOptions })
 metadata: { canvas: { zoom: 1 } }  # host data the runtime never reads; keep it as you find it
 
 tools:
-  allow_always:                    # the workflow-wide grant. Declared, it REPLACES the twelve
+  allow_always:                    # granted in every state. Declared, it REPLACES the twelve
     - ls                           #   default tools, so list them all and drop only what this
-    - read_file                    #   workflow must not have. A host tool every state needs
-    - write_file                   #   goes here too.
+    - read_file                    #   workflow must not have. Host tools every state needs go
+    - write_file                   #   here too.
     - edit_file
     - glob
     - grep
@@ -70,27 +51,27 @@ tools:
     - write_todos
     - archmax_eval
     - archmax_run
-  forbid_always: [archmax_reset]   # denied in every state, whatever grants it; "*" = every tool but archmax_advance
+  forbid_always: [archmax_reset]   # denied in every state; "*" = every tool but archmax_advance
 skills:
   allow_always: [order-data]       # skill bundles enabled in every state, by slug
-  forbid_always: []                # skill bundles no state may reach
+  forbid_always: []
 
 states:
   decide:                          # the key is the state's slug
     title: Decide the refund       # a label for people; no model reads it
-    summary: Record the decision and draft the email.   # a label for editors; the agent reads it only in the workflow map
+    summary: Record the decision and draft the email.   # a label for editors
     triggers:
       manual:                      # the entry the CLI, a host and a calling workflow use
-        description: Decide one refund request.   # for callers; never shown to this session
+        description: Decide one refund request.   # for callers; this session never sees it
         requires:                  # what a start must supply
           - email                  #   a bare name takes any value
           - { name: order_id, type: string, description: The order to refund. }
           - { name: contact, type: string, format: email }   # a rule beside the type
         returns: [decision]        # what the session guarantees when it completes
       email_reply:                 # a host trigger; its payload arrives as locked variables
-        session: conversation_id   #   a dotted path over the variables: the session it joins
-        message: false             #   host-resolved: where the message is, or false for none
-        connection: mail           #   host-resolved: an access connection
+        session: conversation_id   #   the session it joins, a dotted path over the variables
+        message: false             #   for the host: where the message is, or false for none
+        connection: mail           #   for the host: an access connection
     instructions: >-
       Look the customer up with lookup_customer. Record the decision with
       archmax_set_variables as `decision` (approved or denied), draft the email
@@ -108,28 +89,29 @@ states:
       allow: [refund-policy]       # adds to skills.allow_always
     requires: [decision]           # must be set before the session may leave this state
     locks: [decision]              # only this state may write it
-    model: gpt-5                   # this state's model id; beats settings.model
-    budget: { timeoutMs: 60000, maxParks: 3 }   # per model call; archmax_wait parks here
+    model: gpt-5                   # beats settings.model
+    budget: { timeoutMs: 60000, maxParks: 3 }   # per model call; archmax_wait parks
     on_error: escalate             # where a failure of this state routes
     transitions:                   # none: a terminal state
       - to: check-decision
-        description: The decision is recorded and the email is drafted.   # required; say WHEN
+        description: The decision is recorded and the email is drafted.   # say WHEN
 
   check-decision:                  # a code state: runs its script, no model call
     type: code
-    script: scripts/check-decision.js   # workflows/<slug>/scripts/check-decision.js
+    script: scripts/check-decision.js    # workflows/<slug>/scripts/check-decision.js
     tools: { allow: [lookup_customer] }  # what the script calls is granted HERE
     on_error: escalate
     transitions:
       - { to: review, description: The decision matches the refund policy. }
       - { to: decide, description: The decision contradicts the refund policy. }
+      - { to: escalate, description: It still contradicts the policy after two send-backs. }
 
   review:                          # a human state: a person picks the transition
     type: human
+    approvers: [finance@example.com]  # required: who decides
     instructions: Confirm the decision before the email goes out.   # required: the decision
     evidence: [scratchpad/email.md]   # always shown to the person
-    approvers: [finance@example.com]  # informational; not enforced
-    transitions:                   # one per labelled type; never to itself
+    transitions:                   # one per outcome; never to itself
       - { to: review-email, type: approve, description: Approve the decision. }
       - { to: decide, type: refine, description: Send it back with a comment. }
 
@@ -139,499 +121,338 @@ states:
       Read scratchpad/email.md and the `decision` variable.
       - Polite, states the decision plainly and names the order: advance to `send`.
       - Otherwise advance back to `decide`, saying exactly what to change. If the
-        trail already holds two steps with kind "grader" and to "decide", raise
-        `email-rejected` instead.
-    model: gpt-5                   # resolved under the grader model role
+        trail already holds two steps with kind "grader" and to "decide", advance
+        to `escalate` instead.
+    model: gpt-5
     budget: { timeoutMs: 60000 }   # bounds its whole run
     on_error: escalate
     transitions:
       - { to: send, description: The email is ready to send. }
       - { to: decide, description: The email needs changes. }
+      - { to: escalate, description: The email still fails after two send-backs. }
 
   send:                            # terminal: no transitions
     tools: { allow: [send_email] }
     instructions: Send scratchpad/email.md to `email` with send_email.
 
-  escalate:
-    instructions: Tell the customer that a person will follow up.
+  escalate:                        # what the workflow cannot finish, a person takes over
+    type: human
+    approvers: [support-lead@example.com]
+    instructions: The refund could not be finished; the last note says why. Decide how it goes on.
+    transitions:
+      - { to: decide, type: refine, description: Try again with my comment. }
+      - { to: close, type: approve, description: I take it over. }
+
+  close:
+    instructions: Tell the customer that a colleague is handling the refund and will reply.
 ```
 
-## Files
-
-- `workflows/<slug>/workflow.yaml` is the machine: a plain YAML mapping with no
-  frontmatter. The directory name is the workflow's slug, kebab-case
-  (`^[a-z0-9]+(-[a-z0-9]+)*$`). `title` is only a label.
-- `WORKFLOW.md` beside it is optional Markdown, appended to the prompt after the
-  graph section. Frontmatter in it is a load error. Put a diagram for human readers
-  inside an HTML comment: comments are stripped from the prompt.
-- `scripts/` holds the code-state scripts and `tests/` the cases.
+The slug of a workflow (its directory) and of a state (its key) is kebab-case. `WORKFLOW.md`
+beside the spec is optional prose for the prompt: only what the spec cannot say, and never
+frontmatter, which is a load error. The runtime renders the graph from the spec itself.
 
 ## Root keys
 
 | Key | What it does |
 | --- | --- |
 | `title` | A label for people. |
-| `instructions` | Rules for the whole session, rendered once at the top of the cacheable prompt prefix. Write a literal block (`\|-`): a folded block (`>-`) joins paragraphs. A warning when absent. |
-| `runtime` | `{ engine: archmax-harness, version: "3" }`. `3` is the only contract and the default. `1` and `2` are refused. |
-| `disabled` | `true` starts no new turns: `archmax run`, a host's turn, a follow-up message and a calling workflow's `archmax_workflow_<slug>` call are refused. `decide`, `reply` and `deliver` still work, so parked sessions finish. `archmax test` skips the suite and exits 0. Any value but absent, `null` or `false` disables, and a non-boolean is a validate error. |
-| `settings.model` | The model id every state runs on, over the endpoint the host configured. It overrides `ARCHMAX_MODEL`. An id only: a mapping with `temperature` is a load error. |
-| `settings.timeoutMs` | Bounds one sandbox evaluation (default 15000): an `archmax_eval` or `archmax_run` call, or a code state's whole script. `memoryLimitBytes`, `maxPtcCalls` and `maxResultChars` bound it too. |
-| `tests` | The case suite: `maxConcurrency` (only `1`), `caseTimeoutMs` (default 120000, per case) and `judge`, which `grade:` requires (`{}` is the env model; or `{ model, modelOptions: { temperature, maxTokens } }`). |
-| `tools` | `allow_always` and `forbid_always`: [Tool governance](#tool-governance). |
-| `skills` | `allow_always` and `forbid_always`, by slug: [Skill governance](#skill-governance). |
-| `mounts` | `allow_always` and `forbid_always`, by mount name: [Mount governance](#mount-governance). |
-| `authoring` | `read` or `read_write`: the workflow may read, or read and change, the workspace the agent is authored in. Absent, it reaches none of it: [Working on the agent's own workspace](#working-on-the-agents-own-workspace). |
-| `metadata` | Host data, such as an editor's canvas. Never read or checked. Keep it verbatim when you rewrite a spec. |
-| `states` | Required: at least one state, and at least one with a trigger. |
+| `instructions` | Rules for the whole session, in the cached prompt prefix. Write a literal block (`\|-`): a folded one joins paragraphs. |
+| `runtime` | `{ engine: archmax-harness, version: "3" }`, the only contract and the default. |
+| `disabled` | `true` refuses new turns, follow-up messages and calls from other workflows. `decide`, `reply` and `deliver` still work. `archmax test` skips the suite and exits 0. |
+| `settings.model` | An id over the endpoint the host configured, never a mapping. It overrides `ARCHMAX_MODEL`. |
+| `settings.timeoutMs` | Bounds one sandbox evaluation, a code state's whole script included (default 15000). |
+| `settings.wholeGraph` | `true` shows the agent [the workflow map](#transitions). |
+| `tests` | The case suite's settings. |
+| `tools`, `skills`, `mounts` | Each `allow_always` and `forbid_always`: see governance below. |
+| `authoring` | `read` or `read_write`: [the agent's own workspace](#working-on-the-agents-own-workspace). |
+| `metadata` | Host data, such as an editor's canvas. Never read. Keep it verbatim when you rewrite a spec. |
+| `states` | At least one state, and at least one with a trigger. |
 
 ## State keys
 
-The key under `states` is the state's slug, kebab-case. It is the only token that `to`,
-`on_error`, `archmax_advance`, events and `reachedState` resolve, so rename a state only
-together with every reference to it.
+`to`, `on_error`, `archmax_advance` and `reachedState` resolve the state's slug, so rename a
+state together with every reference to it.
 
 | Key | On | What it does |
 | --- | --- | --- |
 | `type` | — | `agent` (the default), `human`, `grader` or `code`. |
-| `title`, `summary` | all | Labels for people and editors. No model reads them, except `summary` in the workflow map (`settings.wholeGraph`). Neither carries routing. |
-| `triggers` | all | Marks an entry state: [Triggers and signatures](#triggers-and-signatures). |
-| `instructions` | agent, human, grader | An agent state's behaviour, shown while it is active. Required on a human state (the decision to present) and on a grader (its criteria). |
-| `script` | code | Required on a code state and refused elsewhere: `scripts/<file>.js` or `.mjs`, no `..`, resolving to `workflows/<slug>/scripts/<file>`. |
-| `tools`, `skills`, `mounts` | all | This state's `allow` and `forbid` lists. A grader's and a code state's calls are held to their own state's lists. |
-| `requires` | all | Variables that must be set before the session may leave the state. |
-| `locks` | agent, grader, code | Variables only this state may write. One owner per variable, and never `trigger` or `title`. |
-| `model` | agent, human, grader | This state's model id; it beats `settings.model`. Naming the workflow's own id is a warning. |
-| `budget` | agent, grader | `timeoutMs` and `maxParks`: [Budgets and `on_error`](#budgets-and-on_error). |
-| `on_error` | all | The state a failure of this state routes to. |
-| `transitions` | all | `[{ to, description?, type? }]`. A state with none is terminal. `description` may be left out only on an agent state's lone edge into another agent state. |
-| `evidence`, `approvers` | human | Paths always shown in the decision record; who decides (informational). |
+| `title`, `summary` | all | Labels. No model reads them, except `summary` in the workflow map. |
+| `triggers` | all | Makes the state an entry. |
+| `instructions` | agent, human, grader | What the agent does here, the decision a person takes, or a grader's criteria. |
+| `script` | code | `scripts/<file>.js` or `.mjs` in the workflow's directory, no `..`. |
+| `tools`, `skills`, `mounts` | all | This state's `allow` and `forbid`. A grader or a script is held to its own state's lists. |
+| `requires` | all | Variables that must be set before the session may leave. |
+| `locks` | agent, grader, code | Variables only this state may write. One owner per variable, never `trigger` or `title`. |
+| `model` | agent, human, grader | This state's model id. Naming the workflow's own is a warning. |
+| `budget` | agent, grader | `timeoutMs`, and on an agent state `maxParks`. |
+| `on_error` | all | The state a failure here routes to. |
+| `transitions` | all | `[{ to, description?, type? }]`. None: the state is terminal. |
+| `approvers`, `evidence` | human | Who decides, and the files always shown to them. |
 | `metadata` | all | Host data, never read. |
 
-What each type needs and refuses:
+What each type needs and refuses, as validate errors:
 
-| Type | Who runs it | Requires | A validate error |
-| --- | --- | --- | --- |
-| `agent` | the session's agent | — | — |
-| `human` | a person picks the transition | `instructions`, at least one transition | a transition to itself, two transitions of one labelled `type` |
-| `grader` | an isolated subagent | `instructions`, at least one transition | `evidence`, `approvers`, `budget.maxParks` |
-| `code` | its script, in the sandbox | `script` | `instructions`, `model`, `budget`, `evidence`, `approvers` |
+| Type | Requires | Refuses |
+| --- | --- | --- |
+| `human` | `instructions`, `approvers`, a transition | a transition to itself, two transitions of one labelled `type` |
+| `grader` | `instructions`, a transition | `evidence`, `approvers`, `budget.maxParks` |
+| `code` | `script` | `instructions`, `model`, `budget`, `evidence`, `approvers` |
 
-Grader and code states are **automated states**: the runtime runs them on entry, with no
-call of the agent's model. [`code-states-and-scripts.md`](code-states-and-scripts.md)
-says how they run, what they are offered and how they settle.
+## Human states
 
-## Transitions and what the agent sees
+Which steps are human states is decided in [`SKILL.md`](../SKILL.md#a-persons-step-is-a-human-state).
 
-The agent is shown the active state and nothing else of the graph. Each model call carries
-that state's transitions:
+- Entering one, from any state or `on_error` route, parks the session with a decision
+  record: the state's `title`, its `evidence` plus the paths the advancing agent attached
+  with `archmax_advance({ evidence })`, and its transitions.
+- The runtime never checks who decided against `approvers`. A host may.
+- The person picks a transition and may comment. The target reads both as a `[decision]`
+  runtime note.
+- `type` labels the choice: `approve`, `reject`, `refine` or `none`. Each labelled type maps
+  to one target.
+- Entering spends one reply-only model call, so the park carries a handoff message. Do not
+  tell the agent to announce the handoff, or it says it twice.
+- While parked, a message is answered without tools and the session stays parked. "Approve
+  it" typed in the chat decides nothing.
+
+## Transitions
+
+The agent is shown the active state and one line per transition out of it:
 
 ```
-Transitions — choose one with `archmax_advance` when this state's work is done:
 - to `check-decision` (code) — The decision is recorded and the email is drafted.
 - to `review` (human decision node) — The decision needs a person's approval.
-- to `review-email` (grader) — The email is drafted.
-- to `escalate` (terminal) — The order does not exist.
+- to `close` (terminal) — The order does not exist.
 ```
 
-The marker says what taking the transition leads to: a person decides next, a grader or
-code state runs at once and may send the session straight back, or the session ends. A
-transition's `type`, other than `none`, is shown too. Nothing else of the target is
-disclosed: not its title, summary, instructions, script or transitions.
+Nothing else of the target is disclosed, so a routing condition kept in the target's
+`instructions` or `summary` is never read. The `description` says **when** to take the edge
+(`The refund is over $50, or the customer has asked twice.`), never **where** it goes.
 
-**The workflow map (`settings.wholeGraph: true`).** Turn it on when the agent needs to plan
-ahead: a grader or a human review several states on, several paths to the same end. The cached
-prefix then lists every state in declaration order with its markers, its `summary`, its edges
-and its `on_error` route. Edges out of grader and code states show targets only. No `title` or
-`instructions` is shown. With the map on:
+**A lone edge between agent states** needs no `description` when the state has
+`instructions`: the agent takes it once they are done. When moving on waits for something
+they do not say, such as the customer's reply, describe the edge. An approval is not such a
+condition: it is a human state. Every other edge must be described: one of several, one out
+of or into a human, grader or code state, one back into its own state, and one out of a
+state without `instructions`.
 
-- Write each `summary` as one line for the agent: what the state does.
-- A grader's `summary` is visible. Keep its criteria in `instructions`, never in `summary`.
-- The map adds no moves: `archmax_advance` still takes only an edge out of the active state, and
-  routing conditions still belong in the edge's `description`.
+**The workflow map** (`settings.wholeGraph: true`) adds every state to the cached prefix,
+with its type, `summary`, edges and `on_error` route. Turn it on when the agent has to plan
+several states ahead, and write each `summary` as one line for the agent. Keep a grader's
+criteria out of its `summary`. The map adds no moves.
 
-So a transition needs a `description`, a non-empty string. It is all the agent learns
-about the transition. Write it for a reader standing in the source state:
-
-- Say **when** to take it: `The refund is over $50, or the customer has asked twice.`
-- Never say **where** it goes: `Go to refund-review.` tells this reader nothing.
-- Keep routing conditions out of the target. A target's `summary` and `instructions`
-  never reach the state that routes into it.
-
-**A lone edge between agent states may go undescribed.** When an agent state with
-`instructions` has a single transition, into another agent state, write `- to: send` and
-no description, never a filler like `Proceed`. The agent is told to take it as soon as
-the state's instructions are done, without asking anyone whether to move on:
-
-```
-Transition — the only one out of this state, with no condition of its own: take it with `archmax_advance` as soon as this state's instructions are done, without asking anyone whether to move on.
-- to `send` (terminal)
-```
-
-So the instructions are the whole condition. When moving on waits for something they do
-not say (a reply, an approval), describe the edge. The description stays required on one
-of several edges, on every edge of a human, grader or code state, on an edge into one of
-those (say what must be ready), on an edge back into its own state, and out of a state
-with no `instructions`.
-
-At a human state the description is also the button's label, and `type` (`approve`,
-`reject`, `refine`, `none`) labels the choice. Each labelled type maps to one target. A
-`refine` transition carries the person's comment back as a correction. On other states
-`type` is metadata the marker shows.
-
-A session is in one state at a time: there is no fan-out. Sequence what would be
-branches; concurrency belongs to sub-workflow calls.
+A session is in one state at a time. Sequence what would be branches; concurrency belongs
+to sub-workflow calls.
 
 ## Triggers and signatures
 
-A trigger is declared under the `triggers:` of the state it enters, keyed by its id. That
-state is its entry. There is no root `triggers:` block, and `entry:` or `name:` inside a
-declaration is a load error. Several keys on one state make it the entry for each; where
-their paths differ, branch on `${{trigger}}` (a script reads `trigger`). Each trigger id
-belongs to one state.
+A trigger is declared only under the `triggers:` of the state it enters, keyed by its id,
+and each id belongs to one state. Several ids on one state make it the entry for each:
+branch on the variable `trigger`.
 
-- **`manual`** is the entry the CLI, a host's plain turn and a calling workflow use.
-- **Any other id** is a host trigger. Its payload arrives as locked variables.
-- **`session:`** is a dotted path over the variables that names the session the trigger
-  joins (`conversation_id`, or `triggers.-1.conversationId`, where `-1` is the last
-  element). Write the bare path, not `${{…}}`. Without one, or when it does not resolve,
-  the trigger starts a session of its own.
-- **`message:`** (a dotted path, or `false`) and **`connection:`** (a slug) are read by
-  the host, not by the runtime.
-- **A key the harness does not define** is kept, with a warning. A host's own keys go
-  there.
-- **Every declared trigger starts a session.** An event that must only reach a live
-  session is declared nowhere: the host delivers it to that session by id.
+- **`manual`** is the entry the CLI, a host's plain turn and a calling workflow use. **Any
+  other id** is a host trigger, whose payload arrives as locked variables.
+- **`session:`** names the session the trigger joins, as a bare path (`conversation_id`,
+  `triggers.-1.conversationId`; `-1` is the last element), not `${{…}}`. When it is absent
+  or does not resolve, the trigger starts a session of its own.
+- **Every declared trigger starts a session.** Declare no trigger for an event that must
+  only reach a live session: the host delivers it by session id.
 
-**The signature.** `requires` and `returns` are the session's contract with its caller,
-and both are enforced.
+**The signature**, `requires` and `returns`, is enforced. An entry is a bare name, which
+takes any value, or `{ name, type?, description?, …rules }`. Type an entry when something
+outside the session builds or reads the value.
 
-- An entry is a bare variable name, which takes any value (`null` included), or
-  `{ name, type?, description?, …rules }`. The two forms mix in one list.
-- `type` is one of `string`, `integer`, `number`, `boolean`, `date` (`YYYY-MM-DD`),
-  `date-time` (RFC 3339 with an offset), `object`, `array` or `file`. Nothing is coerced
-  (`"4"` is not an `integer`), and a typed entry never takes `null`. A typed entry is
-  held at the start, at each `archmax_set_variables` of a typed return, and at
-  completion.
-- **Rules** say what a typed value must look like beyond its type, as JSON Schema
-  keywords, and are held wherever the type is. Each entry reports the first rule it
-  breaks (`'quantity' must be at most 100`).
+- `type` is `string`, `integer`, `number`, `boolean`, `date` (`YYYY-MM-DD`), `date-time`
+  (RFC 3339 with an offset), `object`, `array` or `file`. Nothing is coerced, and a typed
+  entry never takes `null`.
+- **Rules** narrow a typed entry:
 
-  | Rule | On | Value |
-  | --- | --- | --- |
-  | `format` | `string` | `email`, `url` (absolute `http(s)://`) or `phone` (E.164) |
-  | `pattern` | `string` | a regex found anywhere in the value (anchor it with `^…$`) |
-  | `minLength`, `maxLength` | `string` | counts of code points |
-  | `enum` | `string` | a list of distinct strings, matched exactly |
-  | `content` | `string` | `text`, `markdown` or `html`: for the host, never checked |
-  | `minimum`, `maximum` | `integer`, `number`, `date`, `date-time` | inclusive; `today` and `now` for the dates |
-  | `minItems`, `maxItems` | `array` | counts of items |
-  | `accept`, `maxSize` | `file` | extensions like `.pdf`; bytes, or `<n>KB` / `<n>MB` |
+  | On | Rules |
+  | --- | --- |
+  | `string` | `format` (`email`, `url`, `phone` in E.164), or `pattern` (RE2, unanchored, no lookaround or backreference); `minLength`, `maxLength`; `enum`; `content` (`text`, `markdown`, `html`: for the host, never checked) |
+  | `integer`, `number`, `date`, `date-time` | `minimum`, `maximum`, inclusive; `today` and `now` for the dates |
+  | `array` | `minItems`, `maxItems` |
+  | `file` | `accept` (extensions like `.pdf`), `maxSize` (bytes, `<n>KB`, `<n>MB`) |
 
-  A rule on a type that does not take it or on an untyped entry, `format` with
-  `pattern`, a pattern with a lookaround or a backreference, and inconsistent bounds are
-  load errors. A `pattern` runs in RE2, so no input can make it slow.
-- A start that omits a `requires` name, or supplies a mistyped one, is refused before
-  any model call.
-- `returns` is checked when the session completes. A top-level session with a return
-  unset is rejected. A sub-workflow child completes anyway, and its caller gets the unset
-  ones as `null` plus a `note`. A mistyped return is rejected either way. A parked session
-  is not checked.
-- A return is owed only at the finish: no state needs it to leave, and a later write
-  replaces an earlier unlocked one. Lock a return only once it is final. `note` is
-  reserved and may not be declared.
-- A `file` value is a workspace path to a file the session may read. Tell the agent to
-  write the file before it sets the variable: `archmax_set_variables` refuses a path with
-  nothing there.
-- The trigger's `description` is for callers: a calling model, an MCP client. The session
-  it starts never sees it. An entry's own `description` is shown to the agent beside the
-  name.
-- Type an entry when something outside the session builds or reads the value. Leave it
-  bare when any value will do.
+- A start that omits a `requires` name or mistypes one is refused before any model call.
+- `returns` is checked when the session completes, not while it is parked. An unset return
+  rejects a top-level session. A child completes, and its caller gets `null` and a `note`,
+  which is why `note` may not be declared. A mistyped return is rejected in both. Lock a
+  return only once it is final.
+- A `file` value is a workspace path. Tell the agent to write the file before it sets the
+  variable, which is refused otherwise.
+- The trigger's `description` is for callers. An entry's is shown to the agent.
 
 ## Variables
 
-A session has one flat store of variables, `name → value`, never declared. A variable
-exists once something sets it:
+One flat, undeclared store per session, `name → value`:
 
-- **The host** seeds it: `--variables`, `createAgent({ variables })`, a turn's
-  `variables`, a delivery. Every seed is **locked**, so `archmax_set_variables` refuses
-  to change it.
-- **The agent** sets it with `archmax_set_variables`; `lock: true` freezes it until
-  `archmax_reset`. A misspelled name creates a new variable, and a state's `requires` is
-  what surfaces the mistake.
-- **A state owns it** with `locks: [name]`: only that state writes it, so changing it
-  means going back there. Give the owner a transition back from the states that use it,
-  and pair `locks` with `requires`.
+- **The host seeds** a variable, always **locked**.
+- **The agent sets** one with `archmax_set_variables`; `lock: true` freezes it until
+  `archmax_reset`. A misspelled name creates a new variable, which only a `requires`
+  surfaces.
+- **A state owns** one with `locks: [name]`. Pair it with `requires`, and give the states
+  that use the value a transition back to its owner.
 
-Two names are reserved. `trigger` holds the current trigger id and is always locked.
-`title` is the session's one-line task label: the agent sets it (a sub-workflow child is
-not asked to), it is never locked, and a host's seed of it lands unlocked.
+Two names are reserved: `trigger`, the current trigger id, always locked, and `title`, the
+session's one-line label, which the agent sets.
 
-**References.** `${{name}}` or `${{a.b.-1.c}}` resolves against the variables in two
-places:
+**References.** `${{name}}` or `${{a.b.-1.c}}` resolves in two places:
 
 - **In a `tools.allow` glob**, as a guard:
-  `{ tool: gmail__send, args: { to: ["${{from_email}}"] } }`. Lock what a guard reads,
-  and guarantee it: name it in an earlier state's or the trigger's `requires`, or seed
-  it. A guard that cannot resolve fails the session.
-- **Inside any text argument the model writes**, mid-string and as often as needed. The
-  tool receives the value, while the transcript keeps the reference, so a stored value
-  costs its tokens once. Tell a state that must emit a stored value to write the
-  reference (`Quote the customer's message by writing ${{inbound.text}}`): a reference is
-  exact where a retyped copy drifts. A reference that cannot resolve is refused, and the
-  agent retries.
+  `{ tool: gmail__send, args: { to: ["${{from_email}}"] } }`. Lock what a guard reads and
+  name it in an earlier `requires`: a guard that cannot resolve fails the session.
+- **In any text argument the model writes.** Tell a state that must emit a stored value to
+  write the reference (`Quote the message by writing ${{inbound.text}}`): it is exact and
+  costs no tokens.
 
-A value is matched literally, so a variable never widens a guard. A path reads own
-properties and must end at a scalar. Write `$${{name}}` for the literal characters.
-Scripts get no references: they read `variables` (a code state) or `args.variables`
-(`archmax_run`).
+A path must end at a scalar, and a value is matched literally. A reference that is the whole
+argument keeps its type (`{ quantity: "${{count}}" }` passes a number). `$${{name}}` writes
+the characters. Scripts get no references: they read `variables`, or `args.variables` in an
+`archmax_run` script.
 
 ## Tool governance
 
-Governance is closed by default. **A denial beats every grant, and no narrower level
-widens a denial.**
+Closed by default. **Grants add up; a denial beats every grant, and no narrower level widens
+a denial.** `tools`, `skills` and `mounts` share one shape: `allow_always` and
+`forbid_always` at the root, `allow` and `forbid` on a state.
 
-**The workflow-wide grant** is `tools.allow_always`, granted in every state. When the
-key is absent, it is the twelve **default tools**: `ls`, `read_file`, `write_file`,
-`edit_file`, `glob`, `grep`, `copy_file`, `move_file`, `remove_file`, `write_todos`,
-`archmax_eval` and `archmax_run`. When it is declared, an empty list included, it is
-exactly what it lists: it *replaces* the default tools. So a new workflow lists all
-twelve and drops only what it must not have.
+- **`tools.allow_always`** is granted in every state. Absent, it is the twelve default tools
+  the skeleton lists. Declared, an empty list included, it is exactly what it lists.
+- **A state's `tools.allow`** adds to that. Naming a tool the workflow already grants
+  **narrows** it in that state. A host tool or a sub-workflow always needs an entry.
+- **`tools.forbid_always`** denies in every state and in every sub-workflow the session
+  calls. **A state's `tools.forbid`** denies while it is active.
 
-**A state's `tools.allow`** adds to that grant. An entry naming a tool the workflow-wide
-grant includes **narrows** it in that state; an entry naming a default tool that a
-declared `allow_always` leaves out grants it there. Every other tool, a host tool or a
-delegation tool, needs an entry.
+Each type always has its controls, and is never offered what it withholds, whatever grants
+it:
 
-**Denials** sit beside the grants. `tools.forbid_always` at the root denies in every
-state, and in every sub-workflow the session calls. A state's `tools.forbid` denies
-while it is active. Both beat the workflow-wide grant, the state's `allow` and a host's
-`essentialTools`.
-
-**Each state type's own tools** come from one table, `STATE_TYPE_TOOLS` on
-`@archmax-ai/harness/spec`. A type's controls need no grant, though a `forbid` can still
-block one. What a type withholds, no grant can give.
-
-| State type | Controls it always has | Never offered |
+| State type | Controls | Withheld |
 | --- | --- | --- |
 | `agent`, `human` | `archmax_advance`, `archmax_reset`, `archmax_wait`, `archmax_raise`, `archmax_get_variables`, `archmax_set_variables` | — |
 | `code` | `archmax_advance`, `archmax_raise`, `archmax_get_variables`, `archmax_set_variables`, `archmax_get_history`, `archmax_add_message` | `write_todos`, `archmax_eval`, `archmax_run`, `archmax_wait`, `archmax_reset` |
-| `grader` | `archmax_advance`, `archmax_raise`, `archmax_get_variables`, `archmax_set_variables`, `archmax_get_history` | `write_todos`, `archmax_eval`, `archmax_run`, `archmax_wait`, `archmax_reset`, `archmax_add_message` |
+| `grader` | as `code`, without `archmax_add_message` | as `code`, and `archmax_add_message` |
 
-- `archmax_advance` is absent in a terminal state.
-- A withheld tool listed in `allow_always` is left out of a grader or code state. One
-  named in that state's own `tools.allow` is a validate error.
-- Deep Agents' `task` is callable in no state, and naming it in any allow list is a
-  validate error: grading is a grader state, and delegating is a sub-workflow.
-- A host's `essentialTools` are on in every state.
+`archmax_advance` is absent in a terminal state. A withheld tool in `allow_always` is left
+out of these states; in their own `tools.allow` it is a validate error. Deep Agents' `task`
+can be granted nowhere: grade with a grader state, delegate with a sub-workflow.
 
 **Entries.**
 
 ```yaml
-- read_file                                                     # a bare name: any arguments
+- read_file                                                     # any arguments
 - { tool: write_file, args: { file_path: ["reports/*.json"] } } # matches when any glob matches
 - { tool: copy_file, paths: ["skills/**", "reports/**"] }       # every path argument must match
-- { tool: "*", paths: ["secrets/**"] }                          # forbid lists only: every tool but archmax_advance
+- { tool: "*", paths: ["secrets/**"] }                          # forbid lists only
 ```
 
-- A path argument (a tool's declared paths, else `file_path`) is canonicalized before it
-  is matched. Any other argument, such as a URL or an address, is matched as written.
-- A path with a backslash, a control character or a space at either end of a segment is
-  refused. So is one starting with the session's own id.
-- A variable filling whole segments of a path guard (`${{dir}}/**`) must name a path. An
-  empty value, `.` or `/` is refused.
-- `*` never crosses `/`; `**` does. Globs match dot-files, so `secrets/**` covers
-  `secrets/.env`. `""` matches only an empty value.
-- In an allow entry, `paths:` needs every path argument to match. In a forbid entry, one
-  match denies.
-- `"*"` as the tool is legal only in a forbid list.
-- An entry may also carry `connection` and `source` (a host's label, never read). For a tool
-  the host declares to take a connection (`toolConnections`), `connection` is part of the
-  match: list the tool once per connection, each entry with its own guards, and a call names
-  its connection in the declared argument, or leaves it out where the state grants one. A
-  denial naming a connection denies only the calls through it. For any other tool the runtime
-  matches by `tool` alone.
-
-**Path arguments.** Each tool declares how it uses each path argument: `read`, `list`,
-`search`, `write`, `remove` or `execute`. `copy_file` and `move_file` take
-`{ source, destination, overwrite? }`, and `move_file` removes its source. `remove_file`
-takes `{ file_path }`. A removal is refused wherever a write is, a call naming several
-paths is refused when any one is, and an existing destination is refused without
-`overwrite: true`.
-
-**The scratchpad.** `scratchpad/` is open in every state to each default file tool the
-state is granted, whatever the granting entry narrows. So an allow entry inside
-`scratchpad/` narrows nothing, and validate warns. To govern *where* a result lands,
-allow a path outside the reserved zones, such as `reports/*.json`.
-
-**The order of decision.** The first rule that applies wins:
-
-1. Skill and mount governance. A path in a skill bundle or a governed mount the state
-   does not have is refused first (`skill.not-allowed`, `mount.not-allowed`,
-   `mount.forbidden`, `mount.read-only`).
-2. Declared denials: `forbid_always`, then the state's `forbid`.
-3. The state type's controls.
-4. The state's `tools.allow`. A narrowing entry wins over the broader grant.
-5. The workflow-wide grant, its guards included.
-6. The host's `essentialTools`, where no state entry narrows them.
-7. Everything else is refused.
-
-The model is shown only the active state's tools, by name. The kernel still checks every
-argument at call time.
+- In a forbid entry one matching path denies; in an allow entry every path must match.
+- `*` never crosses `/`, `**` does, and both match dot-files. `""` matches only an empty
+  value.
+- Paths are canonicalized before they are matched. Any other argument is matched as written.
+- An entry may carry `connection`. For a tool the host declares to take one, it is part of
+  the match: list the tool once per connection, each entry with its own guards.
+- `copy_file` and `move_file` take `{ source, destination, overwrite? }`. A call naming
+  several paths is refused when any one is.
+- `scratchpad/` is open to every file tool the state is granted, so an entry on a path in it
+  narrows nothing. To govern where a result lands, allow a path outside it, such as
+  `reports/*.json`.
 
 ## Skill governance
 
-A skill bundle is governed by its slug, never by path. The lists compose like the tool
-lists:
+A skill bundle is granted by slug. Enabling one makes `skills/<slug>/**` readable and its
+scripts runnable, with no `tools.allow` entry. A bundle a state does not enable is
+undisclosed.
 
 ```yaml
 skills:
-  allow_always: [order-data]            # enabled in every state; name it on no state
+  allow_always: [order-data]            # every state has it; name it on no state
 states:
-  answer: {}                            # has order-data
   refund:
     skills: { allow: [refund-policy] }  # adds one, and has both
   route:
-    skills: { forbid: [order-data] }    # opts out of the workflow-wide grant
+    skills: { forbid: [order-data] }    # opts out
 ```
 
-- Enabling a slug makes `skills/<slug>/**` readable and its scripts runnable, with no
-  `tools.allow` entry. A bundle a state does not enable is unreachable and undisclosed:
-  its slug is not in the prompt, and a listing of `skills/` does not show it.
-- `allow` only adds, so `allow: []` denies nothing (a warning). `forbid` subtracts, the
-  workflow-wide grant included. `forbid_always` puts a bundle out of reach everywhere.
-- A workspace that serves bundles warns once when a spec has no root `skills` block.
-  Write `skills: { allow_always: [] }` when every bundle is state-specific.
-- A `tools.allow` entry still narrows inside an enabled bundle:
-  `{ tool: archmax_run, paths: ["skills/<slug>/scripts/**"] }` confines execution to that
-  bundle's scripts.
-- `archmax_run` runs only skill-bundle scripts (rule `script.skill-only`). A script in
-  `scratchpad/` or `workflows/` cannot run, so a state that enables no bundle runs no
-  script.
-- A grader or code state enables what it reads in its own `skills.allow`. To let a check
-  read a bundle the agent must not use, enable it on the check's state only.
+- `allow: []` on a state denies nothing (a warning): `forbid` subtracts. At the root,
+  `allow_always: []` says that every bundle is state-specific.
+- `archmax_run` runs only the scripts of an enabled bundle. Confine it with
+  `{ tool: archmax_run, paths: ["skills/<slug>/scripts/**"] }`.
+- A grader or code state enables what it reads itself. Enable a bundle there alone when the
+  agent must not see it.
 
 ## Mount governance
 
-A mount is a folder or a file the host routes into the agent's workspace: `skills/`,
-`AGENTS.md`, a `reference/` folder. The host decides its backend, whether it is writable,
-and whether the spec governs it. Naming a folder in a spec does not create it: ask the
-host to mount it.
+A mount is a folder or a file the host routes into the workspace, such as `reference/`.
+Naming one in a spec does not create it.
 
-- An **ungoverned** mount, the default, is visible in every state. Only a `forbid` takes
-  it away.
-- A **governed** mount (`governed: true` in the host's table) is reachable only where a
-  `mounts` list grants it, exactly like a skill bundle: `allow_always` at the root,
-  `allow` on a state, `forbid` and `forbid_always` to subtract. A name is the mount's key
-  without its slashes (`reference`, `catalogs/eu`), never a glob.
-- An entry is a name, which reads, or `{ mount: <name>, access: read | read_write }`. A
-  governed mount is writable in a state only when the host serves it writable, some grant
-  of this workflow asks `read_write`, and no grant that applies in the state says `read`.
-  The host's read-only is a ceiling no grant lifts.
-- A mount the state does not have is hidden from listings and searches, the workspace
-  root's listing included.
-- A write the host's wiring refuses is `zone.read-only`. One the spec refuses is
-  `mount.read-only`.
-- Validate errors on a name the host's table does not mount. It warns on a grant to an
-  ungoverned mount, on `read_write` for a read-only mount, and, once, on a missing root
-  `mounts` block in a workspace that governs mounts.
+- An **ungoverned** mount, the default, is visible in every state unless a `forbid` takes it
+  away. A **governed** one is reachable only where a `mounts` list grants it.
+- An entry is the mount's name (`reference`, `catalogs/eu`, never a glob), which reads, or
+  `{ mount: <name>, access: read | read_write }`. Writing needs the host to serve it
+  writable, one grant that says `read_write`, and no applying grant that says `read`.
 
 ## Working on the agent's own workspace
 
-An agent cannot read the files it is authored in: `workflows/**` is the runtime's, and
-`AGENTS.md` and `skills/` are read-only. A workflow that reviews or improves the agent
-says so with one key at the root:
+`workflows/**` is closed to every agent, and `AGENTS.md` and `skills/` are read-only. A
+workflow that reviews or improves its agent says so at the root, for every state:
 
 ```yaml
-authoring: read_write        # or `read`: AGENTS.md, workflows/ and skills/, read only
+authoring: read_write        # or `read`
 states:
   improve:
     triggers: { manual: }
     transitions:
       - { to: report, description: The change is written. }
   report:
-    mounts: { forbid: [agent] }   # a state that should not have them denies the mount
+    mounts: { forbid: [agent] }   # a state that should not have the files
 ```
 
-- The key holds in every state, and exists at the root only: on a state it is a load error.
-- The files sit under an **authoring mount**: a mount the host declares
-  `{ backend, authoring: true }` under a key it chooses. The "Current state" block names
-  it. Address the files there (`<mount>/workflows/<slug>/workflow.yaml`,
-  `<mount>/AGENTS.md`), never at `workflows/` in the root, which stays closed.
-- No `mounts` list opens an authoring mount, and a grant naming one is a validate error.
-  `mounts.forbid` and `forbid_always` still take it away.
-- A write there passes the state's `tools` rules like any other path. A `paths` entry
-  narrows only the tool it names: to hold a state to one workflow's files, scope every
-  writing tool it has (`write_file`, `edit_file`, `move_file`, `copy_file`,
-  `remove_file`) or forbid the ones it does not need.
-- A child session answers to its own workflow's key, never its caller's.
-- What a write does is the host's decision: it lands in whatever the mount serves. A
-  draft the host applies later leaves the session on what it started with. Live files
-  change at once, for the writing session too: its next turn loads the edited
-  `workflow.yaml`, and a code state runs the edited script.
-- Validate warns when the key opens nothing (a table with no authoring mount, a
-  `forbid_always` that names it) and when `read_write` meets a mount the host serves
-  read-only.
+- The files sit under the host's **authoring mount**, whose name the "Current state" block
+  gives (`<mount>/workflows/<slug>/workflow.yaml`), never at `workflows/`. No `mounts` list
+  opens it; `forbid` and `forbid_always` take it away.
+- A `paths` entry narrows only the tool it names. To hold a state to one workflow's files,
+  scope or forbid each of the five tools that write.
+- A child answers to its own workflow's key. Whether a write lands in a draft or in the live
+  files is the host's decision.
 
 ## Moving, parking and failing
 
-- **Advance.** The agent moves only with `archmax_advance({ to, reason, evidence? })`, one
-  per message. The transition and the state's `requires` are checked, and a refusal leaves
-  the agent in the state to try again. Then the target's tools unlock, or a grader or code
-  target runs at once. Human decisions, `on_error` routes and automated states' own
-  advances are the other ways a session moves.
-- **Reset.** `archmax_reset({ reason })` returns the session to the entry state it began
-  in and releases the agent's locks. Forbid it with `forbid_always` when a session must
-  never restart.
-- **Wait.** A state that needs an outside event calls `archmax_wait({ reason, until? })`
-  in the same message as its question. Any agent state may, terminal ones included.
-  `until` (`30m`, `2h`, `1d` or an ISO instant) becomes a `resumeAt` for the host's
-  scheduler; the runtime keeps no timer. Any delivered trigger continues the **same
-  state**, with its payload as locked variables and an `[event]` runtime note, and the
-  state then picks its own transition. Bound a polling loop with `budget.maxParks` and an
-  `on_error`.
-- **Human states.** Entering one parks the session with a decision record: the state's
-  `instructions`, its `evidence` plus any paths the advancing agent attached with
-  `archmax_advance({ evidence })`, and its transitions. A person picks the transition,
-  and the target state reads the choice and the comment as a `[decision]` runtime note.
-  Entering the state spends one reply-only model call, so the park carries a handoff
-  message. Do not tell the agent to announce the handoff, or it says it twice. While the
-  session is parked, a `reply` is answered on a reply-only turn (every tool call is
-  refused) and the session stays parked. Use a human state when a person picks the
-  transition, and `archmax_wait` when an event or a time continues the work.
-- **Raise.** When the work cannot be completed, `archmax_raise({ code, reason })`, alone
-  in its message, ends the session `failed` at once: no `on_error` route, no `returns`
-  check. `code` is a free-form token of up to 64 characters, so name the codes a host
-  branches on in the state's `instructions`. Raise is for failure only: a session that
-  never raises succeeds. A child that raises fails its caller's call with kind `raised`.
-- **The next turn.** A finished session given a new message takes its next turn in the
-  state it ended in, not at the entry. A session that completed in a terminal automated
-  state opens at its trigger's entry. Give a state transitions onward when a conversation
-  must move on from it, or park instead of finishing.
+- **Advance.** `archmax_advance({ to, reason, evidence? })` is the agent's only move, one per
+  message. A refused one leaves it in the state to try again.
+- **Wait.** `archmax_wait({ reason, until? })` parks an agent state for an event or a time,
+  in the same message as the question it asks. `until` (`30m`, `2h`, `1d` or an ISO instant)
+  is a `resumeAt` for the host's scheduler. A delivered trigger continues the **same
+  state**, its payload as locked variables. Bound a polling loop with `budget.maxParks`. A
+  decision by someone outside the conversation is a human state, never a wait.
+- **Raise.** `archmax_raise({ code, reason })`, alone in its message, ends the session
+  `failed` at once, with no `on_error` route and no `returns` check. It is for failure only:
+  a session that never raises succeeds, whatever its reply says. A child that raises fails
+  its caller's call.
+- **Reset.** `archmax_reset({ reason })` returns to the entry state and releases the agent's
+  locks. Forbid it when a session must never restart.
+- **The next turn** of a finished session starts in the state it ended in, or at the entry
+  when that was an automated state. Give a state transitions onward when a conversation must
+  move on from it.
 
 ## Budgets and `on_error`
 
-- `budget.timeoutMs` bounds each model call of an agent state, and a grader's whole run.
-  `budget.maxParks` bounds how often an agent state parks with `archmax_wait`. A code
-  state takes no `budget`: `settings.timeoutMs` bounds its script.
-- A **turn** is bounded by LangGraph's `recursionLimit`: 400 graph steps unless the
-  host's invoke config sets one. Every model call, tool batch and automated state is a
-  step. A turn that hits the limit, a cycle of automated states included, ends the
-  session `failed` with `recursion-limit`. It does not route through `on_error`.
-- **Failures route to `on_error`**: an exceeded `timeoutMs` or `maxParks`, a failed
-  sub-workflow call nothing recovered, and a grader or code state that fails (it threw,
-  timed out, or finished without advancing or raising). The target state reads the
-  reason as an `[error]` runtime note. Without an `on_error`, the failure ends the
-  session rejected.
-- **Refusals leave the agent in place**: an undeclared transition, unmet `requires`, an
-  ordinary governance refusal. A tool that throws is answered with its error, and the
-  agent may retry or change course; `on_error` never sees it.
-- Declare `on_error` on every grader and code state, and on every bounded loop.
+- `budget.timeoutMs` bounds each model call of an agent state and a grader's whole run.
+  `budget.maxParks` bounds an agent state's `archmax_wait` parks.
+- Nothing in the spec counts model calls. LangGraph's `recursionLimit` bounds a turn: 400
+  graph steps unless the host sets one, every model call, tool batch and automated state
+  being a step. Hitting it ends the session `failed` (`recursion-limit`), with no `on_error`
+  route.
+- **`on_error` takes** an exceeded budget, a failed sub-workflow call nothing recovered, and
+  a grader or code state that threw, timed out or finished undecided. The target reads the
+  reason as an `[error]` note. Without an `on_error`, the session ends rejected.
+- Point `on_error` at a state that acts on the failure: normally a human state. An agent
+  state that only reports it ends the session as a success.
+- A refused call or advance, and a tool that throws, leave the agent in place.
 
 ## Sub-workflows
 
-A state calls another workflow of the workspace by allowing `archmax_workflow_<slug>`,
-with the slug verbatim. That entry is the whole declaration.
+A state calls another workflow of the workspace by allowing `archmax_workflow_<slug>`:
 
 ```yaml
 enrich:
@@ -641,97 +462,58 @@ enrich:
   requires: [enrichment]                # nothing records the result for you
   tools:
     allow: [archmax_workflow_enrich-order]
-  on_error: enrichment-failed
   transitions:
-    - { to: reply, description: The order is enriched. }
+    - to: reply
 ```
 
-- **The child's `manual` trigger is the call's signature.** Its `requires` are the
-  parameters (typed where the entries are typed), its `returns` the result, and its
-  `description` leads the tool's description. Its `instructions` never reach the caller.
-- **The call answers** `{ message, returns: { … } }`, or the closing message alone when
-  the child declares no `returns`. Nothing records the answer: the caller's agent sets
-  what it needs, and the calling state's `requires` makes that mandatory.
-- **The child is a separate session** (`<parent>~<n>`) with a fresh transcript, its own
-  `scratchpad/`, and its own grader and code states. It receives only its arguments, as
-  locked variables. A `file` argument or return is copied into the receiving session's
-  `scratchpad/attachments/`, so type file entries `file`: a bare path names a file the
-  other session cannot read.
-- **One call runs one child.** Fan out with parallel tool calls, or with `Promise.all` in
-  a script. Depth is bounded at 3 and concurrency at 4.
-- **A refused call ran nothing**: a missing, mistyped or unresolvable argument, a
-  disabled target, a cycle, a chain too deep. Correct it and retry.
-- **A failed call is the calling state's failure**: the child failed or raised, or
-  returned a mistyped value. It routes through `on_error` when the agent finishes, unless
-  a later successful call of the same workflow from the same state recovers it. One
-  success recovers one failure: the one with the same arguments, else the oldest.
-- **A whole-argument reference keeps its type**: `{ quantity: "${{count}}" }` passes the
-  number.
-- **A child's human state parks the child and its caller.** Deciding it finishes the
-  child, and the caller carries on. A script's call cannot park: a child that reaches a
-  human state fails it.
-- **`forbid_always` binds every child**, naming the workflow that declared it. A child
-  inherits no per-state list.
-- **Develop a child on its own**, on the same contract:
-  `archmax run <child> --variables '{"order_id":"ORD-1003"}'`.
+- **The child's `manual` trigger is the signature**: `requires` are the parameters, `returns`
+  the result, `description` the tool's description. The call answers
+  `{ message, returns: { … } }`, or the closing message alone.
+- **The child is a separate session** with its own transcript and `scratchpad/`. It receives
+  only its arguments, locked. Type a file entry `file`, so that it is copied across.
+- **Fan out** with parallel calls, or `Promise.all` in a script. Depth is bounded at 3 and
+  concurrency at 4.
+- **A failed call** routes the calling state through `on_error` when the agent finishes,
+  unless a later successful call of the same workflow recovers it. A refused call ran
+  nothing: correct it and retry.
+- **A child's human state parks the caller too.** Call such a child from an agent state: in
+  a script, it fails.
+- **`forbid_always` binds every child.** A child inherits no per-state list.
 
 ## Models
 
-- `settings.model` is the id every state runs on, and a state's `model` overrides it.
-  Each is an id over the endpoint the host configured. The order is the state's, then the
-  workflow's, then `ARCHMAX_MODEL`.
-- Name one only where the work differs in kind: a small model for classification and
-  extraction, the default for drafting, judgment, and states with many tools or
-  transitions. A small model that routes badly costs more in retries than it saves.
-- A grader state's model is resolved under the `grader` model role. A sub-workflow uses
-  its own spec's ids. A host that passes an explicit `model` instance to `createAgent`
-  outranks every declared id.
+A state's `model` beats `settings.model`, which beats `ARCHMAX_MODEL`. Name one only where
+the work differs in kind: a small model for classification and extraction, the default for
+drafting, judgment and states with many tools or transitions. A model instance the host
+passes to `createAgent` outranks every declared id.
 
-## Prompt economy
-
-The static prompt and the tool schemas are sent on every model call, and the static part
-is cached. It carries the workflow's `title` and top-level `instructions`, and no state.
-A state's `instructions` and transitions are sent only while it is active.
-
-- Put rules that hold everywhere in the top-level `instructions`, once. Put everything
-  else in the state that needs it: splitting a broad state into narrow ones costs nothing
-  in the prefix.
-- `title` and `summary` cost nothing: no model reads them, unless the workflow map is on.
-- `WORKFLOW.md` carries only what the spec cannot say.
-- Every model call states the current date and time in UTC, rounded down to ten minutes,
-  so date arithmetic needs no authored "today".
+The top-level `instructions` are sent on every call, and a state's only while it is active.
+Every call also states the current date and time in UTC.
 
 ## Removed keys
 
-Each key below is a load error that names it. The
-[changelog](https://harness.archmax.ai/reference/changelog/) says what changed and when.
+Each is a load error.
 
 | Key | Write instead |
 | --- | --- |
-| root `name:` / `description:` | `title:` / `instructions:`, reread as direction |
+| root `name:` / `description:` | `title:` / `instructions:` |
 | root `policy:` | `tools.forbid_always` and `skills.forbid_always` |
-| root `skills.allow` (a ceiling) | `skills.allow_always` plus the state lists |
-| root `budget` | Nothing: the `recursionLimit` bounds a turn |
-| state `budget.maxTurns` | Nothing: the `recursionLimit` bounds a turn |
-| state `before:` / `after:` (any kind, `rubric:` included), `max_iterations`, `max_corrections`, root `extensions:` | A code state in front of the state for a `before` check, a code state behind it for an `after` check, a grader state behind it for a rubric. Count send-backs on the trail. Scripts move from `hooks/` to `scripts/` and call `tools.archmax_advance` or `tools.archmax_raise`. |
+| root `skills.allow` | `skills.allow_always` plus the state lists |
+| root `budget`, state `budget.maxTurns` | Nothing: the `recursionLimit` bounds a turn |
+| state `before:` / `after:`, `max_iterations`, `max_corrections`, root `extensions:` | A `before` check is a code state in front of the state, an `after` check a code state behind it, a rubric a grader state behind it. Count send-backs on the trail. Move scripts from `hooks/` to `scripts/`, and decide with `tools.archmax_advance` or `tools.archmax_raise`. |
 | state `type: wait`, transition `on:` | `archmax_wait` in the state that needs the answer |
-| state `type: trigger` | `triggers:` on the state it entered |
+| state `type: trigger`, root `triggers:` | `triggers:` on the state it enters |
 | state `type: workflow`, `workflow:`, `params:`, `for_each:`, `result:` | An agent state allowing `archmax_workflow_<slug>`, with `requires` |
 | state `parallel:` / `join:` | Sequenced states |
+| state `authoring:` | `authoring:` at the root |
 | `runtime.version` `1` or `2` | `"3"`, or no `runtime` block |
-| a single-file `WORKFLOW.md` with frontmatter | `workflow.yaml` plus a plain `WORKFLOW.md` |
+| `WORKFLOW.md` with frontmatter | `workflow.yaml` plus a plain `WORKFLOW.md` |
 | `tests.config.js` | The `tests:` block |
 
 ## Paths and zones
 
-- The agent's workspace root is the session. `scratchpad/` is its working zone, writable
-  in every state that is granted a file tool. `large_tool_results/` and
-  `conversation_history/` are offload zones the agent only reads. `checkpoints/` and
-  `artifacts/` belong to the runtime.
-- Mounts are read-only unless the host serves them writable. A write into a read-only
-  mount is refused (`zone.read-only`).
-- `workflows/**` is served by the authoring backend: no state may read it, an allow entry
-  naming it is a validate error, and a host cannot mount it. A workflow that works on
-  the agent's files reaches them under the host's authoring mount, with a root
-  `authoring` key.
+- The agent's root is the session. `scratchpad/` is writable in every state that has a file
+  tool. `large_tool_results/` and `conversation_history/` are read-only to the agent;
+  `checkpoints/` and `artifacts/` are the runtime's.
+- Mounts are read-only unless the host serves them writable.
 - Write paths without a leading slash, and never author a `run/` prefix.

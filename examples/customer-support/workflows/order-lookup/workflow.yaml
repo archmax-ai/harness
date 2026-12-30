@@ -325,17 +325,50 @@ states:
       state is terminal.
 
   escalation:
-    title: Escalate to a human agent
-    summary: Hand the case to a human agent after a failed segment.
-    # Terminal error handler, entered through an `on_error` route or from
-    # check-refund; the reason arrives as a runtime note.
+    title: Take over a failed case
+    summary: A person takes over a case the workflow could not finish, or closes it.
+    # Human state, entered through an `on_error` route or from check-refund. The
+    # case is a person's from here on, so it parks for one: an agent state that
+    # only told the customer "a colleague will follow up" would complete the
+    # session with nobody told.
+    type: human
+    approvers:
+      - support-lead@acmecorp.com
     skills:
       allow: []
     instructions: >-
-      The request could not be completed automatically; the note above says
-      why. Apologize briefly, tell the customer their request has been
-      escalated to a human agent, and summarize what was attempted. Do not
+      The workflow could not finish this case; the last note in the conversation
+      says why. Decide whether you take it over or close it unresolved.
+    transitions:
+      - to: handed-over
+        type: approve
+        description: >-
+          I take this case over and will answer the customer myself.
+      - to: closed-unresolved
+        type: reject
+        description: >-
+          Close it: nothing more will be done.
+
+  handed-over:
+    title: Confirm the handover
+    summary: Tell the customer that a person has taken the case.
+    skills:
+      allow: []
+    instructions: >-
+      A colleague has taken this case over. Apologize briefly, tell the customer
+      that a person will answer them, and summarize what was attempted. Do not
       decide a refund or disclose order data yourself. This state is terminal.
+
+  closed-unresolved:
+    title: Close unresolved
+    summary: Tell the customer that the request could not be completed.
+    skills:
+      allow: []
+    instructions: >-
+      A colleague has closed this case. Apologize briefly and tell the customer
+      that the request could not be completed and why, using the colleague's
+      comment when there is one. Do not decide a refund or disclose order data
+      yourself. This state is terminal.
 
   report-requested:
     title: Compile delayed-orders report

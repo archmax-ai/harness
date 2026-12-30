@@ -312,6 +312,15 @@ export function lintSpec(spec: MachineSpec): Diagnostic[] {
           `Human state '${slug}' must declare at least one outgoing transition the human can route to`,
         );
       }
+      // The record says who decides; without a name the session parks for nobody.
+      if (!state.approvers?.some((approver) => approver.trim() !== "")) {
+        error(
+          `${at}.approvers`,
+          `Human state '${slug}' must declare 'approvers' naming who decides ` +
+            `(e.g. 'approvers: [finance@example.com]'); without them the session waits for a decision ` +
+            `that is nobody's`,
+        );
+      }
       // A missing button label is not checked here: the schema requires a
       // non-empty `description` on every transition of a human state.
       transitions.forEach((transition, index) => {

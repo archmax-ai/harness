@@ -55,6 +55,39 @@ describe("a state's model", () => {
   });
 });
 
+describe("a human state's approvers", () => {
+  const approverErrors = (approvers?: string[]) =>
+    lintSpec(
+      specWith({
+        states: {
+          triage: { triggers: { manual: null }, transitions: [{ to: "review", description: "Ready for review." }] },
+          review: {
+            type: "human",
+            instructions: "Approve the refund.",
+            ...(approvers ? { approvers } : {}),
+            transitions: [{ to: "done", type: "approve", description: "Approve." }],
+          },
+          done: {},
+        },
+      }),
+    ).filter((f) => f.severity === "error");
+
+  it.each<[string, string[] | undefined]>([
+    ["absent", undefined],
+    ["empty", []],
+    ["blank", ["", "  "]],
+  ])("errors when they are %s, because the decision is nobody's", (_label, approvers) => {
+    const [finding, ...rest] = approverErrors(approvers);
+    expect(rest).toEqual([]);
+    expect(finding?.field).toBe("states.review.approvers");
+    expect(finding?.message).toContain("Human state 'review' must declare 'approvers' naming who decides");
+  });
+
+  it("says nothing once one person is named", () => {
+    expect(approverErrors(["finance@example.com"])).toEqual([]);
+  });
+});
+
 /**
  * The mounts lints that need only the document — the table-dependent ones (a
  * name the workspace does not mount, a grant on an ungoverned mount) belong to

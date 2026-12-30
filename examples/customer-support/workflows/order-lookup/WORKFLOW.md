@@ -40,6 +40,12 @@ screen-request (code) ──┬──▶ decline (terminal)
                                   └──▶ clarify (parks itself) ──┬──▶ orders-question
                                                                 └──▶ closed-unanswered (terminal)
 
+a failure, or check-refund giving up
+  │
+  ▼
+escalation (human) ──┬──▶ handed-over (terminal)
+                     └──▶ closed-unresolved (terminal)
+
 enrichment_requested trigger
   │
   ▼
@@ -96,8 +102,10 @@ exchange.
 
 `refund-request` also demonstrates the safety net: its `on_error` routes an
 outright failure — a model call past its time budget, a failed tool the agent
-cannot recover from — to the terminal `escalation` state instead of ending the
-run rejected. The automated states route
-there too: `screen-request` and `check-refund` when the order database cannot be
-read, `review-enrichment` when the grader itself fails.
+cannot recover from — to `escalation` instead of ending the run rejected. The
+automated states route there too: `screen-request` and `check-refund` when the
+order database cannot be read, `review-enrichment` when the grader itself fails.
+`escalation` is a **human state** as well: taking a case over is something a
+person does, so the run parks until one of its `approvers` takes the case or
+closes it, and only then is the customer told which.
 -->

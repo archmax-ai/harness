@@ -148,7 +148,9 @@ Each state SHALL accept exactly: `type` (`agent`, the default, `human`, `grader`
 `title` (non-empty string), `instructions`, `summary` (a one-line authoring and host label,
 rendered into no part of the prompt unless the spec declares `settings.wholeGraph: true`, where
 the workflow map carries it), `evidence` (list of paths),
-`approvers` (list of strings, presented to a reviewer and otherwise uninterpreted),
+`approvers` (list of strings naming who decides at a human state, where lint requires it: see
+"Human-state rules are split between schema and lint"; presented to a reviewer and otherwise
+uninterpreted),
 `triggers`, `script` (a code state's script path), `budget`, `model` (a non-empty model id the
 state's model calls run on — the agent's turns, or a grader's calls), `on_error` (a state slug),
 `tools` (`allow`, `forbid`), `skills` (`allow`, `forbid`), `mounts` (`allow`, `forbid`),
@@ -348,7 +350,8 @@ decided only by its existence and the state's `requires`, whoever takes it.
 ### Requirement: Human-state rules are split between schema and lint
 
 A `type: human` state parks the session for a person's decision, so it SHALL declare
-`instructions` describing the decision, at least one transition, at most one transition of each
+`instructions` describing the decision, `approvers` naming who decides (at least one entry that is
+not blank), at least one transition, at most one transition of each
 labeled `type` (`approve`/`reject`/`refine`), and no transition to itself. These SHALL be
 **lint errors**: the runtime tolerates them and the spec still loads, while `archmax validate`
 fails on them. The shape rules a human state shares with every state — the `type` enum, the
@@ -377,6 +380,12 @@ decision record SHALL be built from the state's `title`, `instructions`, declare
 - **WHEN** a `type: human` state declares no transitions
 - **THEN** the spec loads, and `archmax validate` reports an error that the state must declare at
   least one outgoing transition the person can route to
+
+#### Scenario: Human state that names nobody
+
+- **WHEN** a `type: human` state declares no `approvers`, `approvers: []` or `approvers: [" "]`
+- **THEN** the spec loads and the state parks as usual, and `archmax validate` reports an error at
+  `states.<slug>.approvers` saying that the state must name who decides
 
 ### Requirement: Budgets
 

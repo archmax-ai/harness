@@ -1,16 +1,13 @@
 # Cases
 
-Load this when you write or fix a case. A case is one YAML document at
-`workflows/<slug>/tests/<case>.test.yaml`, run by `archmax test`: one conversation on
-one session. The harness reads it on the host, and no sandbox runs it. The case id is the
-path under `tests/` without the extension, and `archmax test <workflow> <filter>` matches
-a substring of it.
+Load this when you write or fix a case: one YAML document at
+`workflows/<slug>/tests/<case>.test.yaml`, one conversation on one session. Its id is the
+path under `tests/` without the extension.
 
 ## Decide what to mock first
 
-An unmocked tool call in a case is a real call, on every run of the suite: a real email
-sent, a real card charged. Before you write the file, ask the workflow's owner how much
-to mock, naming the tools the workflow calls:
+An unmocked tool call in a case is a real call, on every run of the suite. Before you write
+the file, ask the workflow's owner how much to mock, naming the tools the workflow calls:
 
 - **Mock** anything that sends, pays, posts, deletes or writes outside the session, and
   anything whose result drifts between runs.
@@ -26,7 +23,7 @@ Record the answer in a YAML comment above the case.
 | Key | Shape |
 | --- | --- |
 | `title` | Required. One line of at most 60 characters naming the behaviour under test, printed beside the verdict. |
-| `description` | Required. At most 200 characters: the scenario and what it asserts. Longer rationale goes in a YAML comment above the document. |
+| `description` | Required. At most 200 characters: the scenario and what it asserts. Longer rationale goes in a YAML comment. |
 | `skip` | A reason. The case reports skipped. |
 | `trigger` | `{ id }`. Every turn of the case runs under it (default `manual`), and an unknown id fails the case. A case that exercises a host trigger must declare it. |
 | `variables` | `{ name: value }`, seeded and **locked** on every turn: the trigger's payload. Never seed what the agent must establish; assert it instead. |
@@ -35,9 +32,8 @@ Record the answer in a YAML comment above the case.
 | `clock` | An ISO date, or a date-time with an offset: the "now" every model call states. Pin it whenever fixtures or prompts carry dates. Scripts and recorded timestamps keep the real time. |
 | `steps` | One flat list of actions and assertions. |
 
-Unknown keys are errors everywhere. `archmax validate` checks every case: the schema,
-`title` and `description`, regexes, trigger ids and `from:` files. Only `*.test.yaml`
-and `*.test.yml` files are cases. `tests.judge` in `workflow.yaml` enables `grade:`.
+Unknown keys are errors, and `archmax validate` checks every case. `tests.judge` in
+`workflow.yaml` enables `grade:`.
 
 ## Steps
 
@@ -71,38 +67,18 @@ Structural assertions are marked ˢ.
 - **A missed structural assertion halts the case**, and later steps are reported
   `not-executed`. Put the structural assertion right after the action that should
   satisfy it, before content assertions that only make sense there.
+- **Where a person must act, assert `parked: decision`**, then `decide:` each outcome in a
+  case of its own. A session that only says a person will act completes instead of parking.
 - `calledTool`, `notCalledTool`, `blockedTool` and `usedNoTools` read the agent's calls
   across the whole conversation, not one turn's. They see the `${{name}}` reference the
   agent wrote, not the value: assert a delivered value through its effect instead.
-- A `/pattern/flags` string is a regex: quote it in YAML. A malformed one is a validate
-  error. There is no generic predicate: bespoke logic belongs in a code state.
-- `grade` sees what the action's turn said plus a record of the session's messages and
-  tool calls, so it can judge what the agent did as well as what it said. It is the one
-  non-deterministic assertion.
+- Quote a `/pattern/flags` regex in YAML.
+- `grade` sees what the action's turn said plus the session's messages and tool calls, so it
+  can judge what the agent did as well as what it said.
 
 ## Examples
 
-A routed answer, with a grade:
-
-```yaml
-# reachedState pins the route: without it the case passes even when the agent
-# answers from the start state.
-title: Delayed orders answered for a known requester
-description: >-
-  A known requester's question routes into orders-question, and the reply names
-  the one delayed order, ORD-1003.
-steps:
-  - send: "Hi, I'm support@acmecorp.com. Which orders are delayed for Acme?"
-  - succeeded: true
-  - reachedState: orders-question
-  - reply:
-      includes: ["ORD-1003", "/delayed/i"]
-  - grade:
-      closedQA: confirms that ORD-1003 is the delayed order for Acme Corp
-      atLeast: 0.7
-```
-
-A human state, sent back once and then approved:
+A human state, sent back once and then approved, with a grade:
 
 ```yaml
 title: Refund sent back for changes, then approved
@@ -118,7 +94,10 @@ steps:
   - decide: { to: refund-closed }
   - succeeded: true
   - reply:
-      includes: "ORD-1001"
+      includes: ["ORD-1001", "/refund/i"]
+  - grade:
+      closedQA: tells the customer that the refund for ORD-1001 was approved
+      atLeast: 0.7
 ```
 
 A host trigger, a fixture file and a mock:
@@ -147,27 +126,20 @@ steps:
 
 ## Grader and code states in a case
 
-An automated state's own calls are not in the transcript, and a grader's words are
-never the reply. Assert what it committed: its move with `trail` (`kind: code` or
-`kind: grader`) or `reachedState`, a raise with `raised`, a write with `variables`, and
-its sub-workflows with `ranWorkflow`.
-
-```yaml
-steps:
-  - send: "Hi, I'm support@acmecorp.com. Which orders are delayed?"
-  - trail: { kind: code, to: identify-case, count: 1 }   # the entry screen passed it
-```
+An automated state's own calls are not in the transcript, and a grader's words are never the
+reply. Assert what it committed: its move with `trail`
+(`trail: { kind: code, to: identify-case, count: 1 }`) or `reachedState`, a raise with
+`raised`, a write with `variables`, and its sub-workflows with `ranWorkflow`.
 
 A case that declines at entry asserts `reachedState: <declining state>` and
 `trail: { to: <first work state>, count: 0 }`. One whose entry code state raised asserts
-`raised: <code>` and `noTraversal: true`. A mock answers a code state's calls too, so
-mocking a file an entry check reads changes what the check decides.
+`raised: <code>` and `noTraversal: true`. Mocking a file an entry check reads changes what
+the check decides.
 
 ## Seed from a real session
 
-A trigger carries only an id. Its payload arrives as variables, and their names and
-shapes live in the host's call site and in sessions that already ran. Read one instead
-of inventing a payload:
+A trigger's payload arrives as variables, and their names and shapes live in the host's call
+site and in sessions that already ran. Read one instead of inventing a payload:
 
 ```bash
 archmax sessions               # ids, status, state and variable names
@@ -194,8 +166,7 @@ what a trigger supplies. To produce a session, run one:
 
 ## Running cases
 
-`archmax test <workflow>` runs the suite one case at a time; `tests.caseTimeoutMs`
-bounds each. A workflow with `disabled: true` runs no cases: the suite is reported
-skipped and exits 0. To run the same suite against your own agent, use `runTests` on
+`archmax test <workflow> [filter]` runs the suite one case at a time; `tests.caseTimeoutMs`
+bounds each. To run the same suite against your own agent, use `runTests` on
 `@archmax-ai/harness/testing`
 ([`backend-integration.md`](backend-integration.md#cases-against-your-agent)).

@@ -9,6 +9,19 @@ Newest first. Each section says what changed and links to the guide that describ
 as it is today; the guides themselves describe only the present. Every release also has
 [GitHub release notes](https://github.com/archmax-ai/harness/releases) listing its pull requests.
 
+## 2.12.0
+
+A human state says who decides.
+
+- **Breaking for `archmax validate`: `approvers` is required on a human state.** A `type: human`
+  state whose `approvers` is missing, empty or blank is an error. Name the people who decide, such as
+  `approvers: [finance@example.com]`. The spec still loads and runs, so deployed workflows and parked
+  sessions carry on. `validateSpec` on `@archmax-ai/harness/spec` reports the same error. See
+  [human-in-the-loop states](/guides/workflow-machine/#human-in-the-loop-states).
+- **The authoring skill puts a person's steps on the graph.** It says which steps are human states
+  and which belong in the conversation, and it is about a quarter shorter. The skeleton and the
+  reference workspace now escalate to a human state instead of an agent state that promises one.
+
 ## 2.11.0
 
 `authoring` is the workflow's key.
