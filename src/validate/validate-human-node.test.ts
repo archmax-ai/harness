@@ -43,6 +43,28 @@ describe("validateWorkflow — human nodes", () => {
     ).toBe(true);
   });
 
+  it("flags a human node that names no approvers", async () => {
+    writeWorkflow(
+      [
+        "states:",
+        "  a:",
+        "    triggers: { manual: }",
+        "    transitions: [{ to: review, description: hand off }]",
+        "  review:",
+        "    type: human",
+        "    instructions: Approve the decision.",
+        "    transitions: [{ to: done, description: approve }]",
+        "  done: {}",
+      ].join("\n"),
+    );
+
+    const result = await validateWorkflow({ workflow: "wf", rootDir: root });
+    expect(result.valid).toBe(false);
+    const diagnostic = result.diagnostics.find((d) => d.field === "states.review.approvers");
+    expect(diagnostic?.severity).toBe("error");
+    expect(diagnostic?.message).toContain("must declare 'approvers' naming who decides");
+  });
+
   // A human node's button labels are its transition descriptions, so they are
   // guaranteed by the strict schema rather than checked here: one rule for every
   // state, and the spec does not load without them.
@@ -155,6 +177,7 @@ describe("validateWorkflow — human nodes", () => {
         "  review:",
         "    type: human",
         "    instructions: Approve or refine the recorded decision.",
+        "    approvers: [finance@example.com]",
         "    transitions:",
         "      - { to: done, type: approve, description: Approve the decision. }",
         "      - { to: a, type: refine, description: Send it back for refinement. }",
@@ -244,6 +267,7 @@ describe("validateWorkflow — human nodes that cannot do what they declare", ()
         "  review:",
         "    type: human",
         "    instructions: Approve the decision.",
+        "    approvers: [finance@example.com]",
         "    transitions: [{ to: done, type: approve, description: Approve it. }]",
         "  done: {}",
       ].join("\n"),

@@ -704,6 +704,7 @@ from the spec each time it is asked:
 ```yaml
 refund-review:
   type: human
+  approvers: [finance@example.com]        # who decides; required
   evidence: [scratchpad/refund.json]      # referenced by path, not inlined
   instructions: Confirm the recorded refund decision matches the order status.
   transitions:
@@ -712,6 +713,25 @@ refund-review:
 ```
 
 A human state's transition `description` is also the label of the person's choice.
+
+`approvers` says who decides, and `archmax validate` reports a human state that names nobody. The
+runtime presents the names and does not interpret them: a decision carries the chosen transition and
+a comment, not a person. A host that knows its users can hold the decision to them.
+
+### Which steps are human states
+
+Give every step a person takes a human state: an approval, a choice, a review, taking over a case
+the workflow could not finish. Asking for it in an agent state's reply works only while the person
+is the one the session is talking to. A session that a schedule, a webhook, a form, an event or
+another workflow started has nobody reading along, so a question in its reply is never answered, and
+the session completes as if it had been.
+
+| Who has to act | Where the step belongs |
+| --- | --- |
+| The person the session is talking to answers a question | the agent state that asks, which then calls [`archmax_wait`](/guides/sessions/#parking-a-session-archmax_wait) |
+| Anyone else, or anyone at all in a session a trigger started | a human state |
+
+### Deciding
 
 When a person decides, the session is routed. The target state is told so by a `[decision]`
 [runtime note](/guides/sessions/#runtime-notes) naming the edge taken, any comment, and the

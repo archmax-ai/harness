@@ -2,42 +2,25 @@
 
 Load this when you embed `@archmax-ai/harness` in a service: a worker that sends turns,
 an API that answers parked sessions, a frontend that draws them. Every name here is an
-export of the installed package. When in doubt, check its `dist/index.d.ts`.
+export of the installed package; its `dist/index.d.ts` settles a doubt.
 
-## Contents
-
-- [Install](#install)
-- [The smallest program](#the-smallest-program)
-- [`createAgent` options](#createagent-options)
-- [Models](#models)
-- [Outcomes and parked sessions](#outcomes-and-parked-sessions)
-- [Events for a working session](#events-for-a-working-session)
-- [Events](#events)
-- [Tracing](#tracing)
-- [Sessions, storage and artifacts](#sessions-storage-and-artifacts)
-- [Host tools that use the workspace](#host-tools-that-use-the-workspace)
-- [Exposing a workflow to callers](#exposing-a-workflow-to-callers)
-- [Cases against your agent](#cases-against-your-agent)
-- [Sub-workflows in a service](#sub-workflows-in-a-service)
-- [A typical split](#a-typical-split)
+Sections: Install · The smallest program · `createAgent` options · Models · Outcomes and
+parked sessions · Events for a working session · Events · Tracing · Sessions, storage and
+artifacts · Host tools that use the workspace · Exposing a workflow to callers · Cases
+against your agent · Sub-workflows in a service · A typical split
 
 ## Install
 
 Install `@archmax-ai/harness`, plus `langchain` and `zod` to write host tools. It needs
-Node 22 or later. Before a release is published, `npm pack` the harness and install the
-tarball: a real copy behaves like production, and a symlink does not.
-
-This skill ships inside the package. `BUNDLED_AUTHORING_SKILL_DIR` is the directory that
-holds it (`<dir>/archmax-harness/SKILL.md`), and
-`npx skills add ./node_modules/@archmax-ai/harness` installs the copy that matches the
-installed version.
+Node 22 or later. To try an unpublished harness, install its `npm pack` tarball, never a
+symlink. `BUNDLED_AUTHORING_SKILL_DIR` is the directory that holds this skill
+(`<dir>/archmax-harness/SKILL.md`), in the version you installed.
 
 ## The smallest program
 
 [`examples/refund/`](https://github.com/archmax-ai/harness/tree/main/examples/refund)
-runs a four-state workflow with two host tools. A host tool is an ordinary LangChain
-tool, built with `tool(fn, { name, description, schema })` from `langchain`, and a state
-grants it in `tools.allow`. The program, `index.js`:
+runs a four-state workflow with two host tools. A host tool is a LangChain tool
+(`tool(fn, { name, description, schema })`) that a state grants in `tools.allow`:
 
 ```js
 import { createAgent } from "@archmax-ai/harness";
@@ -57,8 +40,7 @@ console.log(outcome.kind); // "completed"
 ```
 
 - One `send` is one turn. The session id is yours to choose (a ticket, a conversation).
-  `send` with the same id continues the session, and each turn carries only the new
-  message: the session already holds the transcript.
+  `send` with the same id continues the session with the new message alone.
 - `send` works out what the session needs: a new turn for a new or finished session, a
   reply for one parked at a human state, a delivery for one parked with `archmax_wait`.
 - In TypeScript, `agent.workflow` is `undefined` on an ungoverned agent: narrow it
@@ -99,15 +81,14 @@ By default the model comes from the environment, for any OpenAI-compatible endpo
 `ARCHMAX_TEMPERATURE`, `ARCHMAX_MAX_TOKENS` and `ARCHMAX_STREAMING`. They are read from
 the workspace's `.env`, and the process environment wins.
 
-The model calls the Responses API, and LangChain sends each call's reasoning back on the
-next. `ARCHMAX_REASONING_EFFORT` sets the effort (`low`, `medium`, `high`).
-`ARCHMAX_API_MODE=chat` switches to chat completions for an endpoint without
-`/v1/responses`; the reasoning is then not kept, and assembly warns when an effort is set.
-Over chat completions the harness caches Claude behind an OpenAI-compatible endpoint itself,
-with Anthropic's `cache_control` markers, unless the host's middleware already marked the
-request. LangChain drops those markers on the Responses API, so there the endpoint caches
-Claude (behind LiteLLM, its `enable_anthropic_prompt_caching`). Deep Agents caches a
-`ChatAnthropic` or `ChatBedrockConverse` with LangChain's own middleware.
+The model calls the Responses API. `ARCHMAX_REASONING_EFFORT` sets the effort (`low`,
+`medium`, `high`). `ARCHMAX_API_MODE=chat` switches to chat completions for an endpoint
+without `/v1/responses`; the reasoning is then not kept between calls.
+
+Prompt caching for Claude: over chat completions the harness sets the `cache_control`
+markers itself, unless your middleware did. On the Responses API they are dropped, so the
+endpoint has to cache (LiteLLM: `enable_anthropic_prompt_caching`). A `ChatAnthropic` or
+`ChatBedrockConverse` instance is cached by Deep Agents.
 
 Pass `model` to use your own instance; it then outranks every model id a spec declares.
 Pass `modelFactory` instead to honour those ids, and to put grader states on their own
@@ -158,6 +139,9 @@ agent.dispose(sessionId);  // frees the session's in-memory resources
   along the chosen transition. It throws `SessionNotParkedError` when the session awaits
   no decision, and `InvalidDecisionTargetError` for a target that is not one of the
   state's transitions.
+- **Who may decide is yours to enforce.** The harness takes a decision from anyone. Read the
+  parked state's `approvers` from the spec, notify them, and check the person against the
+  list before you call `decide`.
 - **`reply(sessionId, message)`** answers a person who writes to a parked session. The
   session stays parked.
 - **`deliver(sessionId, { trigger: { id }, variables? })`** continues a session parked
@@ -167,8 +151,6 @@ agent.dispose(sessionId);  // frees the session's in-memory resources
 - **Scheduled parks.** A park with `until` carries `resumeAt`. The harness schedules
   nothing: your scheduler lists `agent.sessions.list()`, picks the parks whose
   `resumeAt` has passed, and delivers to them. A duplicate delivery is refused.
-- **Events for a working session.** `deliver` needs a parked session. To reach one whose
-  turn is under way, see [Events for a working session](#events-for-a-working-session).
 - **`resolveSession({ trigger, variables, sessionPath? })`** says which session a
   trigger's arrival belongs to, and whether it is a turn or a delivery, without sending
   it.
@@ -228,12 +210,9 @@ const agent = await createAgent({
 | `sub-workflow-start`, `sub-workflow-result` | A child session's dispatch and its result. |
 | `warning`, `skills-loaded`, `graph-topology`, `prompt-shaping` | Diagnostics. |
 
-There is no end-of-turn event: `send` returning is the end. The ids join events to the
-stored messages: `callId` is the tool call's id, and `messageId` the message's.
-
-The harness keeps no metrics ledger: count what you need by folding the stream. Cost is
-the exception. Usage is checkpointed, so `(await agent.sessions.get(id))?.usage` answers
-it for any session.
+There is no end-of-turn event: `send` returning is the end. `callId` and `messageId` are the
+ids of the stored tool calls and messages. Count what you need by folding the stream; only
+usage is kept, in `(await agent.sessions.get(id))?.usage`.
 
 The runtime writes its own messages into the transcript, as tool-call pairs: runtime
 notes such as `[decision]`, `[event]`, `[error]`, `[grader]` and `[code]`. Tell them
@@ -243,8 +222,8 @@ a bracket prefix.
 ## Tracing
 
 The runtime reports OpenTelemetry spans and metrics through `@opentelemetry/api`, a peer
-dependency. Register an SDK in the host (`new NodeSDK({ traceExporter }).start()`) before the
-first turn; there is nothing to pass to `createAgent`, and without an SDK nothing is recorded.
+dependency. Register an SDK in the host before the first turn; nothing is passed to
+`createAgent`.
 
 | Span | One per | Under |
 | --- | --- | --- |
@@ -254,9 +233,8 @@ first turn; there is nothing to pass to `createAgent`, and without an SDK nothin
 | `execute_tool <tool>` | Tool call by the agent, a grader or a script; `archmax.tool.outcome`, `archmax.tool.rule` on a block | Its state, or the `archmax_eval` call a script made it in |
 
 A child session's turn sits under the `execute_tool archmax_workflow_<slug>` span that dispatched
-it. `gen_ai.conversation.id` is the session id and `gen_ai.tool.call.id` the events' `callId`, so
-spans join to events. Spans carry metadata only, never messages, arguments, results, variable
-values or error text. The guide lists every attribute:
+it. `gen_ai.conversation.id` is the session id and `gen_ai.tool.call.id` the events' `callId`.
+Spans carry metadata only, never content. Every attribute:
 <https://harness.archmax.ai/guides/telemetry/>.
 
 ## Sessions, storage and artifacts

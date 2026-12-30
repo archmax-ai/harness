@@ -139,7 +139,8 @@ states:
 | [`budget`](#budget) | the state's `timeoutMs` and `maxParks` |
 | [`model`](#model) | the model id this state runs on |
 | [`script`](#script) | the file a code state runs |
-| `evidence`, `approvers` | a human state's decision record (see [human-in-the-loop states](/guides/workflow-machine/#human-in-the-loop-states)) |
+| `approvers` | who decides at a human state, where `validate` requires it (see [human-in-the-loop states](/guides/workflow-machine/#human-in-the-loop-states)) |
+| `evidence` | the files a human state always shows the person who decides |
 | [`metadata`](#metadata-host-data) | host data the runtime never reads |
 
 Which keys each type reads is listed under
@@ -229,8 +230,10 @@ Transition — the only one out of this state, with no condition of its own: tak
 ```
 
 So the state's instructions are the whole condition. Where moving on waits for
-something they do not say, such as a person's reply or approval, describe the edge
-("The customer confirmed the address"), or route through a human state.
+something they do not say, such as the customer's reply, describe the edge
+("The customer confirmed the address"). An approval, or any other step someone outside
+the conversation takes, is a [human state](/guides/workflow-machine/#human-in-the-loop-states)
+of its own.
 
 The description stays required wherever someone chooses by it:
 
@@ -795,7 +798,7 @@ needs, as an **error**; the loader accepts them:
 
 | Type | Errors |
 | --- | --- |
-| `human` | no `instructions`; no transition; a transition to itself; two transitions of the same labelled `type` |
+| `human` | no `instructions`; no `approvers`, or none that is not blank; no transition; a transition to itself; two transitions of the same labelled `type` |
 | `grader` | no `instructions` (they are its criteria); no transition (a grader decides by advancing); `evidence`, `approvers` or `budget.maxParks` declared |
 | `code` | `instructions`, `model`, `budget`, `evidence` or `approvers` declared (a code state makes no model call; describe the script in its JSDoc header or the state's `summary`) |
 | `grader`, `code` | a `tools.allow` entry naming a tool the type [withholds](#toolsallow-closed-by-default-governance) |
@@ -906,6 +909,7 @@ states:
       - { to: review, description: The draft is ready for review. }
   escalate:
     type: human
+    approvers: [support-lead@example.com]
     instructions: Decide whether the case can still be closed.
     transitions:
       - { to: done, type: approve, description: Close the case. }

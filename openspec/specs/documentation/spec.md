@@ -282,7 +282,13 @@ authoritative machine; `WORKFLOW.md` as prose with no frontmatter) and the spec-
 section; every root and state key of the schema, slugs versus titles, `disabled`, state budgets
 (`timeoutMs` and `maxParks`), `on_error`, transitions with their `description` (left out only on
 an agent state's lone edge into another agent state) and their types, the four state types (`agent`, `human`, `grader`,
-`code`) and the keys each reads, human states, terminal states; the `metadata` slot at the
+`code`) and the keys each reads, terminal states; **human states**: that every step a person takes
+is a human state, whichever trigger started the session, except an answer from the person the
+session is talking to, which an agent state asks for and awaits with `archmax_wait`; that nobody
+reads the reply of a session a schedule, a webhook, a form, an event or a calling workflow started,
+so a question or a handoff written there reaches no one; that a human state names its `approvers`,
+who are asked for and never invented; and that a failure a person takes over routes to a human
+state; the `metadata` slot at the
 root and on a state (free-form host data the runtime never reads); triggers (`manual`, several
 per state, the state's `triggers` mapping keyed by trigger id with `session`, `message`,
 `connection`, `requires`, `returns`, and that a trigger is declared nowhere else); variables (`${{…}}`
@@ -335,7 +341,8 @@ sequential execution only (no `parallel`/`join`) and SHALL declare the runtime c
 (`engine: archmax-harness`, `version: "3"`).
 
 It SHALL stay concise: `SKILL.md` holds the procedure and routes each task to one short
-reference, and the skill shows one example per idea — one complete code-state script and one
+reference, it states only what is particular to the harness and leaves out what a coding agent knows
+without it, no two of its files state the same rule in full, and the skill shows one example per idea — one complete code-state script and one
 grader-state example — rather than variations of either.
 
 It SHALL teach one form per concept and no superseded one: no `subagents/` directory or
@@ -414,6 +421,25 @@ kin) or verdict return shape (a bare `false`, `{ ok: false }`).
 
 - **WHEN** an agent follows the skill to scaffold a new workflow
 - **THEN** the produced `workflow.yaml` declares `tools.allow_always` listing `ls`, `read_file`, `write_file`, `edit_file`, `glob`, `grep`, `copy_file`, `move_file`, `remove_file`, `write_todos`, `archmax_eval` and `archmax_run` (less any the workflow must not have), and the skill's skeleton declares no empty `tools.allow_always`
+
+#### Scenario: A person's step in a triggered workflow
+
+- **WHEN** an agent follows the skill to design a workflow a schedule, a webhook or an event starts, in
+  which someone approves, chooses, reviews or takes over a case
+- **THEN** each of those steps is a `type: human` state with `approvers`, `instructions` and one
+  described transition per outcome, and no agent state asks for the decision in its reply, sends a
+  message asking for it, or says that a person will act without a human state on the path
+
+#### Scenario: A question to the person in the conversation
+
+- **WHEN** the person the session is talking to has to answer something, in a chat or an email thread
+- **THEN** the skill has the agent state ask and call `archmax_wait` in the same message, with no human
+  state
+
+#### Scenario: The approvers are not known
+
+- **WHEN** nobody has told the author who decides at a human state
+- **THEN** the skill has it ask, rather than write a made-up address
 
 ### Requirement: The skill teaches the wiring API as it is
 

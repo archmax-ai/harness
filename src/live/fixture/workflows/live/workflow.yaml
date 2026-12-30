@@ -27,6 +27,7 @@ states:
     type: human
     title: Check the comparison
     instructions: Check that the larger order was named correctly.
+    approvers: [reviewer@example.com]
     transitions:
       - to: done
         type: approve
