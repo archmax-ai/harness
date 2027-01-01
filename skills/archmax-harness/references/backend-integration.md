@@ -58,7 +58,7 @@ Deep Agents' own options keep their names: `model`, `tools`, `systemPrompt`,
 | `workspace` | `{ rootDir, mounts?, sessionStore? }`. `rootDir` defaults to the current directory. |
 | `authoring` | The backend that serves `workflows/**` (specs, `WORKFLOW.md`, code-state scripts, cases) to the runtime only. It defaults to `backend`, else the files under `rootDir`. Exposing it through a writable mount throws `AuthoringBackendExposedError`. |
 | `trigger`, `variables`, `sessionPath` | The default trigger, seeded variables (locked) and session path for turns. |
-| `modelFactory` | `(role, env, requested?) => model`, called per role: `agent`, `judge` (a case's `grade`) and `grader` (a grader state, asked with the state's model id). |
+| `modelFactory` | `(role, env, requested?, declared?) => model`, called per role: `agent`, `judge` (a case's `grade`) and `grader` (a grader state). `requested` is the model id the state or its workflow declares, `declared` the whole declaration: `{ id, connection?, reasoningEffort? }`. |
 | `essentialTools` | Host tools that are on in every state, whatever `allow_always` says. A state's entry still narrows one. |
 | `toolPaths` | Each host tool's path arguments and how it uses them (`{ get_markdown: { path: "read" } }`), governed like a built-in tool's. |
 | `toolConnections` | The argument through which a host tool takes the connection a call runs through (`{ rest__request: "connection" }`). An entry's `connection` then guards it, a state grants the tool once per connection, and a call leaving it out runs through the state's one connection. |
@@ -67,7 +67,7 @@ Deep Agents' own options keep their names: `model`, `tools`, `systemPrompt`,
 | `images` | Shows a vision model the images it reads with `read_file`. Off by default. |
 | `policyRules`, `sandboxRuntime` | Extra governance rules, and a custom sandbox runtime. |
 | `onEvent` | Receives the event stream, in place of the console subscriber. |
-| `pricing` | USD per million tokens by model id (`{ input, output, cacheRead, cacheWrite }`; `default` matches any id). Without it, usage reports tokens and no cost. |
+| `pricing` | USD per million tokens by model id (`{ input, output, cacheRead, cacheWrite }`; `default` matches any id), or a function from the declared model to such a table, when your connections price one id differently. Without it, usage reports tokens and no cost. |
 | `clock` | Pins "now" for cases. Not for production. |
 
 Assembly fails closed. A missing or invalid spec throws `WorkflowLoadError`, a custom
@@ -92,7 +92,8 @@ endpoint has to cache (LiteLLM: `enable_anthropic_prompt_caching`). A `ChatAnthr
 
 Pass `model` to use your own instance; it then outranks every model id a spec declares.
 Pass `modelFactory` instead to honour those ids, and to put grader states on their own
-model, as the service below does.
+model, as the service below does. Only a factory can resolve a declared `connection`: the
+environment's model has one endpoint, so it runs the id there and warns.
 
 ## Outcomes and parked sessions
 

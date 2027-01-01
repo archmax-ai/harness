@@ -25,7 +25,7 @@ instructions: |-                   # rules for the whole session (a warning when
 runtime: { engine: archmax-harness, version: "3" }
 disabled: false                    # true: no new turns start; parked sessions still finish
 settings:
-  model: gpt-5-mini                # the model id every state runs on; overrides ARCHMAX_MODEL
+  model: gpt-5-mini                # the model every state runs on; overrides ARCHMAX_MODEL
   timeoutMs: 15000                 # per sandbox evaluation: one archmax_run call, one code-state script
   memoryLimitBytes: 67108864
   maxPtcCalls: 200                 # tools.* calls per evaluation
@@ -51,7 +51,7 @@ tools:
     - write_todos
     - archmax_eval
     - archmax_run
-  forbid_always: [archmax_reset]   # denied in every state; "*" = every tool but archmax_advance
+  forbid_always: []                # denied in every state; "*" = every tool but archmax_advance
 skills:
   allow_always: [order-data]       # skill bundles enabled in every state, by slug
   forbid_always: []
@@ -89,7 +89,7 @@ states:
       allow: [refund-policy]       # adds to skills.allow_always
     requires: [decision]           # must be set before the session may leave this state
     locks: [decision]              # only this state may write it
-    model: gpt-5                   # beats settings.model
+    model: gpt-5                   # beats settings.model; or { id, connection?, reasoningEffort? }
     budget: { timeoutMs: 60000, maxParks: 3 }   # per model call; archmax_wait parks
     on_error: escalate             # where a failure of this state routes
     transitions:                   # none: a terminal state
@@ -159,7 +159,7 @@ frontmatter, which is a load error. The runtime renders the graph from the spec 
 | `instructions` | Rules for the whole session, in the cached prompt prefix. Write a literal block (`\|-`): a folded one joins paragraphs. |
 | `runtime` | `{ engine: archmax-harness, version: "3" }`, the only contract and the default. |
 | `disabled` | `true` refuses new turns, follow-up messages and calls from other workflows. `decide`, `reply` and `deliver` still work. `archmax test` skips the suite and exits 0. |
-| `settings.model` | An id over the endpoint the host configured, never a mapping. It overrides `ARCHMAX_MODEL`. |
+| `settings.model` | A model id, or `{ id, connection?, reasoningEffort? }`: `connection` names a model connection of the host's environment, `reasoningEffort` what the model is asked for. Never an endpoint, a key or a temperature. It overrides `ARCHMAX_MODEL`, and a state's `model` replaces it whole. |
 | `settings.timeoutMs` | Bounds one sandbox evaluation, a code state's whole script included (default 15000). |
 | `settings.wholeGraph` | `true` shows the agent [the workflow map](#transitions). |
 | `tests` | The case suite's settings. |

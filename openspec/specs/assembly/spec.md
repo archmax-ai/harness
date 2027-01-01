@@ -399,7 +399,9 @@ When neither `model` nor `modelFactory` is given, assembly SHALL use `createChat
 
 `ARCHMAX_API_MODE` SHALL choose the API the model calls: `responses` (the default) or `chat`; any other value SHALL fail `loadEnv` naming the key and the accepted values. On `responses`, the model SHALL call the endpoint's Responses API, and each model call SHALL send back, as the input for every earlier assistant turn, the output items that turn's response returned, reasoning items included, unchanged, whether the response was streamed or not. On `chat`, the model SHALL call chat completions and SHALL send no reasoning back: no field of a response's reasoning is copied into a later request. `ARCHMAX_REASONING_EFFORT`, when set, SHALL be sent as the request's reasoning effort in either mode, whatever the model id; when it is set and the mode is `chat`, `ARCHMAX_MAX_TOKENS` SHALL be sent as `max_completion_tokens` and never as `max_tokens`, and assembly SHALL emit one `warning` saying that the model's reasoning is not kept between model calls on chat completions. The runtime SHALL NOT rewrite, translate or re-shape a provider's reasoning in either mode.
 
-`modelFactory(role, env, requested?)` SHALL supply the model per role — `ModelRole = "agent" | "judge" | "grader"`: `agent` (the session's agent), `judge` (the case grader) and `grader` (a grader state's subagent); there SHALL be no `rubric` role — with `env` a thunk so a factory bringing its own credentials never loads `ARCHMAX_*`; an explicit `model` SHALL take precedence for the agent role. `requested` SHALL carry the model id the spec asks for — for the `grader` role the grader state's `model` else the spec's `settings.model`, and for the `agent` role the state's `model` else the spec's `settings.model` — so one seam resolves every model the runtime uses; a factory that ignores the argument SHALL behave as though it were absent. `createChatModel` SHALL apply a `requested` id over `ARCHMAX_MODEL`, keeping the configured endpoint, credentials, API mode and reasoning effort, and SHALL build one model per distinct id per assembly.
+`modelFactory(role, env, requested?, declared?)` SHALL supply the model per role — `ModelRole = "agent" | "judge" | "grader"`: `agent` (the session's agent), `judge` (the case grader) and `grader` (a grader state's subagent); there SHALL be no `rubric` role — with `env` a thunk so a factory bringing its own credentials never loads `ARCHMAX_*`; an explicit `model` SHALL take precedence for the agent role. `requested` SHALL carry the model id the spec asks for — for the `grader` role the grader state's `model` else the spec's `settings.model`, and for the `agent` role the state's `model` else the spec's `settings.model` — so one seam resolves every model the runtime uses. `declared` SHALL carry that same declaration as a mapping: its `id`, and its `connection` and `reasoningEffort` where the spec names them; it SHALL be absent where `requested` is, and for the `judge` role. A factory that ignores either argument SHALL behave as though it were absent. The default factory SHALL apply the id over `ARCHMAX_MODEL` and a declared `reasoningEffort` over `ARCHMAX_REASONING_EFFORT`, keeping the configured endpoint, credentials and API mode. Assembly SHALL build one model per distinct declaration per role.
+
+The default factory has one endpoint and resolves no connection. When a spec names a `connection` and the assembly has no `modelFactory` and no explicit `model`, assembly SHALL emit one `warning` per composition naming each such connection and where it is declared, and SHALL run the id on the configured endpoint.
 
 A grader state's model SHALL be resolved once per composition, however many times the state runs (see `automated-states`): through `modelFactory("grader", env, requested)` when a factory is supplied; otherwise the env-configured model at the requested id, or the assembly's default agent model when neither the state nor the spec declares an id.
 
@@ -409,6 +411,26 @@ On `chat`, `createChatModel` SHALL read a response naming no role, or a role the
 
 - **WHEN** `modelFactory` is supplied and no `ARCHMAX_*` variable is set
 - **THEN** assembly succeeds, and the agent, case-grader and grader-state models all come from the factory
+
+#### Scenario: The factory receives the declared connection
+
+- **WHEN** `modelFactory` is supplied and the spec declares
+  `settings: { model: { id: large-model, connection: reviews, reasoningEffort: high } }`
+- **THEN** the factory is called for the `agent` role with `large-model` as `requested` and that
+  mapping as `declared`
+
+#### Scenario: A declared effort reaches the env-configured model
+
+- **WHEN** no factory is supplied, `ARCHMAX_REASONING_EFFORT=low`, and a state declares
+  `model: { id: large-model, reasoningEffort: high }`
+- **THEN** that state's calls request `large-model` with the effort `high`, and every other state's
+  calls the effort `low`
+
+#### Scenario: A connection nothing can resolve is reported
+
+- **WHEN** no factory and no explicit `model` is supplied and the spec names the connection `reviews`
+- **THEN** assembly succeeds, emits one `warning` naming `reviews` and the position declaring it,
+  and runs the id on the configured endpoint
 
 #### Scenario: The Responses API is the default
 
@@ -488,9 +510,10 @@ On `chat`, `createChatModel` SHALL read a response naming no role, or a role the
 A governed assembly SHALL resolve the model per model call from the machine position the call is
 made in: the state's `model`, else the spec's `settings.model`, else the assembly's default
 agent model. Resolution SHALL go through the one seam every other model uses —
-`modelFactory("agent", env, requested)` when a factory is supplied, otherwise
-`createChatModel({ ...env(), model: requested })` — and SHALL build **one model per distinct id
-per assembly**, memoized, so a workflow naming two ids builds two models however many turns run.
+`modelFactory("agent", env, requested, declared)` when a factory is supplied, otherwise the
+env-configured model with the declaration applied — and SHALL build **one model per distinct
+declaration per assembly**, memoized, so a workflow naming two models builds two however many
+turns run, and one id on two connections is two models.
 A factory that ignores `requested` SHALL behave as though the spec named nothing, raising no
 error.
 
@@ -859,7 +882,7 @@ check or a serializer walking the context does not throw.
 
 ### Requirement: Pricing options
 
-The **model id** in force for a state SHALL be resolved once per composition and from the model the assembly will actually run, so it is available however that model was chosen — an id the spec declares, the environment's configured id, an explicit `model` instance, or one a `modelFactory` returned — and a model exposing no id SHALL resolve to none rather than failing assembly. `pricing` (USD per 1M tokens keyed by model id, `default` for any) SHALL fall back to `ARCHMAX_PRICE_INPUT` / `ARCHMAX_PRICE_OUTPUT` / `ARCHMAX_PRICE_CACHE_READ` / `ARCHMAX_PRICE_CACHE_WRITE`; a table keyed by real model ids SHALL price calls whether or not the endpoint echoes an id back, and without pricing, cost SHALL be omitted, never reported as zero. `pricing` SHALL NOT change which tools are permitted or which states exist.
+The **model id** in force for a state SHALL be resolved once per composition and from the model the assembly will actually run, so it is available however that model was chosen — an id the spec declares, the environment's configured id, an explicit `model` instance, or one a `modelFactory` returned — and a model exposing no id SHALL resolve to none rather than failing assembly. `pricing` (USD per 1M tokens keyed by model id, `default` for any) SHALL fall back to `ARCHMAX_PRICE_INPUT` / `ARCHMAX_PRICE_OUTPUT` / `ARCHMAX_PRICE_CACHE_READ` / `ARCHMAX_PRICE_CACHE_WRITE`; a table keyed by real model ids SHALL price calls whether or not the endpoint echoes an id back, and without pricing, cost SHALL be omitted, never reported as zero. `pricing` MAY instead be a function: assembly SHALL call it with the declaration in force for a state (`id`, and `connection` and `reasoningEffort` where declared), or with nothing for the assembly's own model, and SHALL price that state's calls by the table it returns, and by none when it returns nothing. A call made around a state's own, such as a summary, SHALL be priced as the workflow's own model. `pricing` SHALL NOT change which tools are permitted or which states exist.
 
 #### Scenario: Pricing configured
 
@@ -880,3 +903,9 @@ The **model id** in force for a state SHALL be resolved once per composition and
 
 - **WHEN** a workflow runs two states on two declared ids, `pricing` carries an entry for each, and neither response names a model
 - **THEN** each state's calls are priced from the entry for the id that state was assembled to run
+
+#### Scenario: One id on two connections
+
+- **WHEN** two states declare the same id on two connections and `pricing` is a function returning a
+  different table for each
+- **THEN** each state's calls, a grader's included, are priced from its own connection's table

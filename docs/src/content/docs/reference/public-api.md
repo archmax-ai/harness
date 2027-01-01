@@ -88,7 +88,7 @@ Every type the barrel exports. A type reachable from a public signature is itsel
 public, because an exported function is usable only when you can name what it
 returns.
 
-`Agent` `AgentWorkspaceParams` `CreateAgentParams` `DecideOutcome` `DecisionResolution` `DelegatedPark` `DeliverOutcome` `DeliverySource` `Diagnostic` `GovernanceRule` `GovernedMounts` `IntrospectableStateGraph` `MachineSpec` `MachineState` `MountPrefixes` `MountSpec` `Outcome` `PendingDecision` `PendingDelivery` `PendingInput` `PricingTable` `ReplyOutcome` `ResolvedRuntimeContract` `ResolvedSession` `ResolvedTrigger` `ResolveSessionInput` `ResumePayload` `RuntimeContract` `SendInput` `SessionExit` `SessionOperations` `SessionStore` `SessionSummary` `SignatureContent` `SignatureEntry` `SignatureFormat` `SignatureRuleName` `SignatureRules` `SignatureType` `SignatureValueIssue` `SignatureValueOptions` `TriggerDelivery` `TriggerInput` `TriggerSignature` `TurnFile` `TurnInput` `UsageSummary` `ValidationResult` `WorkflowEventHandler` `WorkflowLifecycleEvent` `WorkflowSurface` `WorkspaceContext`
+`Agent` `AgentWorkspaceParams` `CreateAgentParams` `DecideOutcome` `DecisionResolution` `DelegatedPark` `DeliverOutcome` `DeliverySource` `Diagnostic` `GovernanceRule` `GovernedMounts` `IntrospectableStateGraph` `MachineSpec` `MachineState` `MountPrefixes` `MountSpec` `Outcome` `PendingDecision` `PendingDelivery` `PendingInput` `Pricing` `PricingTable` `ReplyOutcome` `ResolvedRuntimeContract` `ResolvedSession` `ResolvedTrigger` `ResolveSessionInput` `ResumePayload` `RuntimeContract` `SendInput` `SessionExit` `SessionOperations` `SessionStore` `SessionSummary` `SignatureContent` `SignatureEntry` `SignatureFormat` `SignatureRuleName` `SignatureRules` `SignatureType` `SignatureValueIssue` `SignatureValueOptions` `TriggerDelivery` `TriggerInput` `TriggerSignature` `TurnFile` `TurnInput` `UsageSummary` `ValidationResult` `WorkflowEventHandler` `WorkflowLifecycleEvent` `WorkflowSurface` `WorkspaceContext`
 
 ## `@archmax-ai/harness/spec`
 
@@ -100,7 +100,7 @@ the notes below.
 Several of these names are also on the root. They are the same bindings, exported
 here for the weight of the import.
 
-- **The schema:** `machineSpecSchema` `machineStateSchema` `triggerDeclarationSchema` `stateTriggersSchema` `machineTransitionSchema` `transitionTypeSchema` `stateTypeSchema` `stateBudgetSchema` `allowEntrySchema` `forbidEntrySchema` `FORBID_ANY_TOOL` `toolsBlockSchema` `skillsBlockSchema` `mountAccessSchema` `authoringAccessSchema` `mountGrantEntrySchema` `mountsBlockSchema` `workflowMountsConfigSchema` `codeScriptPathSchema` `workflowToolsConfigSchema` `workflowSkillsConfigSchema` `machineSettingsSchema` `workflowTestsConfigSchema` `runtimeMetadataSchema` `specMetadataSchema` `signatureEntrySchema` `parseMachineSpec` `refineSpec` `specDisabled`. Types: `MachineSpec` `MachineState` `MachineTransition` `TransitionType` `StateBudget` `AllowEntry` `ForbidEntry` `ToolsBlock` `SkillsBlock` `MountAccess` `AuthoringAccess` `MountGrantEntry` `MountsBlock` `WorkflowMountsConfig` `StateType` `WorkflowToolsConfig` `WorkflowSkillsConfig` `MachineSettings` `WorkflowTestsConfig` `RuntimeMetadata` `TriggerDeclaration` `SignatureEntryDeclaration` `SpecMetadata` `SpecSchemaIssue`.
+- **The schema:** `machineSpecSchema` `machineStateSchema` `triggerDeclarationSchema` `stateTriggersSchema` `machineTransitionSchema` `transitionTypeSchema` `stateTypeSchema` `stateBudgetSchema` `allowEntrySchema` `forbidEntrySchema` `FORBID_ANY_TOOL` `toolsBlockSchema` `skillsBlockSchema` `mountAccessSchema` `authoringAccessSchema` `mountGrantEntrySchema` `mountsBlockSchema` `workflowMountsConfigSchema` `codeScriptPathSchema` `workflowToolsConfigSchema` `workflowSkillsConfigSchema` `machineSettingsSchema` `modelDeclarationSchema` `workflowTestsConfigSchema` `runtimeMetadataSchema` `specMetadataSchema` `signatureEntrySchema` `parseMachineSpec` `refineSpec` `specDisabled` `modelSelectionOf`. Types: `MachineSpec` `MachineState` `MachineTransition` `TransitionType` `StateBudget` `AllowEntry` `ForbidEntry` `ToolsBlock` `SkillsBlock` `MountAccess` `AuthoringAccess` `MountGrantEntry` `MountsBlock` `WorkflowMountsConfig` `StateType` `WorkflowToolsConfig` `WorkflowSkillsConfig` `MachineSettings` `ModelDeclaration` `ModelSelection` `WorkflowTestsConfig` `RuntimeMetadata` `TriggerDeclaration` `SignatureEntryDeclaration` `SpecMetadata` `SpecSchemaIssue`.
 - **Validation:** `validateSpec` `lintSpec` `schemaIssueDiagnostic` `SpecValidation` `Diagnostic` `DiagnosticSeverity`.
 - **Mount grants:** `normalizeMountGrants` `NormalizedMountGrant` `mountNameOf` `mountNameOfPattern` `isAuthoringMount`.
 - **Slugs, triggers and variables:** `SLUG_PATTERN` `isSlug` `MANUAL_TRIGGER` `DEFAULT_TRIGGER_ID` `parseSessionPath` `resolveSessionId` `sessionIdForTrigger` `triggerBindings` `stateTriggerIds` `declaredVariableNames` `SessionPath` `SessionPathParse` `TriggerBinding` `TriggerInput` `ResolvedTrigger` `VARIABLE_NAME_PATTERN` `TRIGGER_VARIABLE` `TITLE_VARIABLE` `TITLE_MAX_LENGTH` `hasVariableReference` `parseReferences` `referenceError` `resolvePath` `resolveText` `VariableReference` `VariableStore` `VariableEntry`.
@@ -1207,6 +1207,10 @@ endpoint itself (see [prompt caching](/guides/token-efficiency/#prompt-caching))
 - **`pricing`** supplies USD-per-1M-token rates so `costUsd` appears on usage
   events, in session artifacts, and in the CLI footer. An unpriced model reports
   its tokens and leaves cost out, since cost is measured from the rates you give.
+- **As a function**, `pricing: (model) => table` is called once per model a workflow
+  [declares](/reference/machine-spec/#model), with `{ id, connection?, reasoningEffort? }`, and
+  with `undefined` for the assembly's own model. Use it when two connections price one id
+  differently. A model it returns nothing for is unpriced.
 
 It leaves what the kernel permits untouched. Full details, including the
 measured savings, are in
@@ -1245,9 +1249,18 @@ Call `env()` when you want to build on the env-configured settings:
 The third argument is the model id the workflow asked for, or `undefined`: for
 the `agent` role a state's `model` or `settings.model`, and for the `grader` role
 the grader state's `model`, else `settings.model`. It is resolved once per
-distinct id per composition. A factory taking `(role, env)` ignores it. The
+distinct declaration per assembly. A factory taking `(role, env)` ignores it. The
 default path applies it over `ARCHMAX_MODEL`, keeping the configured endpoint and
 credentials.
+
+The fourth is the whole declaration, `{ id, connection?, reasoningEffort? }`, present
+whenever the third is. A host that holds several model connections resolves the
+`connection` here:
+
+```ts
+const modelFactory: CreateAgentParams["modelFactory"] = (_role, _env, _requested, declared) =>
+  buildModel(connections[declared?.connection ?? "default"], declared);
+```
 
 With `model` and `modelFactory` both omitted, the runtime defaults to the
 env-configured OpenAI-compatible model for every role. With both given, `model`
@@ -1870,7 +1883,7 @@ subscriber and the CLI pass over them silently:
 | `tool-result` | Same `callId`, `status` (`ok`/`error`), `durationMs`, `output` preview (capped at 4 KB, `truncated` flag). A tool that throws settles `error` with the error's message as its preview; the model reads that same message as the call's answer (an error-status tool message) and the turn continues, so read tool failures here, not from a thrown turn. A park or a cancelled run still settles `error` and then propagates. Blocked calls emit `tool-blocked` instead (nothing ran), carrying the governance `reason`. A refused `archmax_advance` settles `error` even though the reply the model reads is not an error message: the status reports whether the session moved. |
 | `agent-text` | Complete text of each AI message a turn produced, a code state's messages included (reported when its run settles, under the code state), with that message's `messageId`, always present for a completed message and absent only on a `partial: true` event from a failed turn |
 | `agent-text-delta` | Text chunks as the model produces them, attributed to the active state; render live typing without consuming `graph.streamEvents`. Emitted via the graph's native streaming for every session, whether you drive the graph with `invoke` or `stream`; when the model endpoint does not stream (`ARCHMAX_STREAMING=0`), the whole message arrives as one delta. A grader's tokens never stream as the session's text. A sub-workflow child's chunks are the child's own: they carry the child's `sessionId` and the dispatch's `subWorkflowDispatchId`, and never reach the caller as its text, so concurrent children cannot interleave into the caller's reply. |
-| `model-usage` | One model call's tokens, from the provider's own usage metadata, a grader's model calls included, under its grader state: `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheCreationTokens`, `model`, and `costUsd` when pricing is configured and the call reported its tokens (an answer that reports none has zero counts and no `costUsd`; the whole event is omitted when the answer carries no usage at all). `auxiliary: true` marks a call that is not the state's own, such as Deep Agents' summary of the older conversation: see [which calls are reported](/guides/token-efficiency/#which-calls-are-reported) |
+| `model-usage` | One model call's tokens, from the provider's own usage metadata, a grader's model calls included, under its grader state: `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheCreationTokens`, `model`, the `connection` the workflow declares for it, and `costUsd` when pricing is configured and the call reported its tokens (an answer that reports none has zero counts and no `costUsd`; the whole event is omitted when the answer carries no usage at all). `auxiliary: true` marks a call that is not the state's own, such as Deep Agents' summary of the older conversation: see [which calls are reported](/guides/token-efficiency/#which-calls-are-reported) |
 | `prompt-shaping` | Assembly-time summary of the model-facing payload: the built-in tools it `withheld` |
 
 A session's total is the caller's to aggregate. `invoke` returning is the end of

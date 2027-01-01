@@ -45,7 +45,7 @@ import type { SessionZoneRouter } from "../core/session-zone.js";
 import type { SkillPrefixes, SkillRegistry } from "../core/skills.js";
 import { TOOL_MOCK_MIDDLEWARE_NAME } from "../core/tool-mocks.js";
 import { withoutDeletion } from "../core/workspace-router.js";
-import { modelIdOf, type PricingTable, type UsageTracker } from "../core/usage.js";
+import { modelIdOf, pricingTableFor, type Pricing, type PricingTable, type UsageTracker } from "../core/usage.js";
 import { UsageMeter } from "../core/usage-meter.js";
 import type { Telemetry } from "../core/telemetry.js";
 import type { Workspace } from "../core/workspace.js";
@@ -56,6 +56,7 @@ import { WorkflowLoadError } from "../machine/load-spec.js";
 import { TODO_TOOL, workflowToolName } from "../machine/tool-names.js";
 import type { ToolPaths, ToolPathTable } from "../machine/tool-paths.js";
 import type { ToolConnectionTable } from "../machine/tool-connections.js";
+import { modelSelectionKey, modelSelectionOf, type ModelSelection } from "../machine/types.js";
 import { resolveTrigger, type TriggerInput } from "../machine/triggers.js";
 import { buildSeededVariables, unguaranteedReferenceWarnings } from "../machine/variables.js";
 import type { ResolvedRuntimeContract } from "../runtime/contract.js";
@@ -76,6 +77,7 @@ import {
 } from "../workflow/sub-workflow.js";
 import { createTurnRunner, type TurnRunner } from "../workflow/turn-runner.js";
 import { createDelegationTool } from "../workflow/workflow-tools.js";
+import type { GraderModel } from "../workflow/automated.js";
 import type { CreateAgentParams } from "./index.js";
 import { parseClock } from "../core/clock.js";
 
@@ -101,32 +103,33 @@ export interface AssemblyContext {
   telemetry: Telemetry;
   model: BaseChatModel;
   /**
-   * The model a **state** runs on: the id it declares (or its workflow's
+   * The model a **state** runs on: what it declares (or its workflow's
    * `settings.model`) resolved through the assembly's factory seam and memoized
-   * per distinct id; no id resolves to {@link AssemblyContext.model}. Held on the
-   * context so a delegated child — governed by its own machine, declaring its own
-   * ids — resolves them exactly as the root does.
+   * per distinct declaration; none resolves to {@link AssemblyContext.model}. Held
+   * on the context so a delegated child — governed by its own machine, declaring
+   * its own models — resolves them exactly as the root does.
    */
-  agentModel: (id?: string) => BaseChatModel;
+  agentModel: (declared?: ModelSelection) => BaseChatModel;
   /**
-   * Whether a declared id reaches a model at all. `false` when the host handed
-   * `createAgent` an explicit `model` instance, which outranks every declaration;
-   * each composition then reports its own inert ids once.
+   * What becomes of a declared model: a `factory` is handed it whole; the `env`
+   * model has one endpoint, so it takes the id and the effort and no connection;
+   * an explicit `instance` outranks every declaration. Each composition reports
+   * its own inert ones once.
    */
-  honoursDeclaredModels: boolean;
+  declaredModels: "factory" | "env" | "instance";
   /**
-   * The model a **grader state** runs on: the id it declares (or its workflow's
+   * The model a **grader state** runs on: what it declares (or its workflow's
    * `settings.model`) resolved through the assembly's factory seam under the
-   * `grader` role and memoized per distinct id. Held on the context so a
+   * `grader` role and memoized per distinct declaration. Held on the context so a
    * delegated child's graders resolve exactly as the root's do.
    */
-  graderModel: (id?: string) => BaseChatModel;
+  graderModel: (declared?: ModelSelection) => BaseChatModel;
   skillSources: string[];
   skillRegistry: SkillRegistry;
   skillTable: SkillPrefixes;
   runtimeContract: ResolvedRuntimeContract;
   /** Token prices, from the host option or the environment; absent means cost is never reported. */
-  pricing?: PricingTable;
+  pricing?: Pricing;
   /**
    * Every tool's declared path arguments — the built-ins plus the host's — which
    * every machine of this assembly, root and delegated alike, governs by.
@@ -385,8 +388,10 @@ function resolveStateModels(
   workflow: string,
 ): {
   workflowModel: BaseChatModel;
+  /** The workflow's own model as its calls are metered: its id, its declared connection, its prices. */
+  workflowUsage: { modelId?: string; connection?: string; pricing?: PricingTable };
   stateModels: StateModels;
-  graderModels: (state: string) => { model: BaseChatModel; id?: string };
+  graderModels: (state: string) => GraderModel;
 } {
   const { emit } = ctx;
   const declared = machine.declaredModels();
@@ -395,12 +400,22 @@ function resolveStateModels(
   // An explicit `model` instance outranks every declared id (see `createAgent`).
   // Reported once per composition, naming every position it makes inert, so a
   // host learns that `modelFactory` is what honours a declaration.
-  if (!ctx.honoursDeclaredModels && declared.length > 0) {
+  if (ctx.declaredModels === "instance" && declared.length > 0) {
     warn(
-      `Workflow '${workflow}' declares ${describeDeclaredModels(machine)}, but an explicit ` +
-        `'model' was passed to createAgent, which outranks a declared id: every state runs on ` +
-        `the supplied model. Pass 'modelFactory' instead — it is called for the 'agent' role ` +
-        `with the declared id as 'requested'.`,
+      `Workflow '${workflow}' declares ${declared.map(({ at, model }) => `${at} '${model.id}'`).join(", ")}, ` +
+        `but an explicit 'model' was passed to createAgent, which outranks a declared id: every ` +
+        `state runs on the supplied model. Pass 'modelFactory' instead — it is called for the ` +
+        `'agent' role with the declared id as 'requested'.`,
+    );
+  }
+  // The env-configured model has one endpoint: an id declared on a connection runs there too.
+  const connected = declared.filter(({ model }) => model.connection !== undefined);
+  if (ctx.declaredModels === "env" && connected.length > 0) {
+    warn(
+      `Workflow '${workflow}' names a model connection at ` +
+        `${connected.map(({ at, model }) => `${at} ('${model.connection}')`).join(", ")}, but createAgent ` +
+        `has no 'modelFactory' to resolve it: the id runs on the configured endpoint. Pass ` +
+        `'modelFactory', which receives the connection in its 'declared' argument.`,
     );
   }
 
@@ -414,7 +429,9 @@ function resolveStateModels(
     return ids.get(model);
   };
 
-  const workflowModel = ctx.agentModel(machine.spec.settings?.model);
+  const own = machine.spec.settings?.model;
+  const workflowSelection = own === undefined ? undefined : modelSelectionOf(own);
+  const workflowModel = ctx.agentModel(workflowSelection);
 
   // Built here, not per call: one model per distinct id, and an id the endpoint
   // cannot serve fails while assembling rather than in the middle of a session.
@@ -422,38 +439,57 @@ function resolveStateModels(
   // graph's: no call of the session's agent is made in a grader state.
   const byState = new Map<string, BaseChatModel>();
   const graders = new Map<string, BaseChatModel>();
-  for (const state of Object.keys(machine.spec.states)) {
-    const id = machine.modelFor(state);
+  for (const [state, declaration] of Object.entries(machine.spec.states)) {
     if (machine.isGraderState(state)) {
-      graders.set(state, ctx.graderModel(id));
-      continue;
+      graders.set(state, ctx.graderModel(machine.modelFor(state)));
+    } else if (declaration?.model !== undefined) {
+      byState.set(state, ctx.agentModel(machine.modelFor(state)));
     }
-    if (id === undefined || id === machine.spec.settings?.model) continue;
-    byState.set(state, ctx.agentModel(id));
   }
+
+  // A host may price its connections apart, so the table follows the declaration
+  // in force. An explicit instance runs in place of every declaration an agent
+  // state makes, and is priced as the assembly's own model.
+  const tables = new Map<string, PricingTable | undefined>();
+  const pricingOf = (selection: ModelSelection | undefined): PricingTable | undefined => {
+    const key = selection ? modelSelectionKey(selection) : "";
+    if (!tables.has(key)) tables.set(key, pricingTableFor(ctx.pricing, selection));
+    return tables.get(key);
+  };
+  const inForce = (selection: ModelSelection | undefined) =>
+    ctx.declaredModels === "instance" ? undefined : selection;
+  const workflowId = idOf(workflowModel);
+  const workflowPricing = pricingOf(inForce(workflowSelection));
+  const workflowConnection = inForce(workflowSelection)?.connection;
 
   return {
     workflowModel,
+    workflowUsage: {
+      ...(workflowId ? { modelId: workflowId } : {}),
+      ...(workflowConnection ? { connection: workflowConnection } : {}),
+      ...(workflowPricing ? { pricing: workflowPricing } : {}),
+    },
     stateModels: {
       modelFor: (state) => byState.get(state),
       idFor: (state) => idOf(byState.get(state) ?? workflowModel),
+      pricingFor: (state) => pricingOf(inForce(machine.modelFor(state))),
+      connectionFor: (state) => inForce(machine.modelFor(state))?.connection,
     },
     graderModels: (state) => {
-      const model = graders.get(state) ?? ctx.graderModel(machine.modelFor(state));
+      const selection = machine.modelFor(state);
+      const model = graders.get(state) ?? ctx.graderModel(selection);
       const id = idOf(model);
-      return { model, ...(id ? { id } : {}) };
+      // A factory answers the grader role even beside an explicit `model`.
+      const honoured = ctx.params.modelFactory ? selection : inForce(selection);
+      const pricing = pricingOf(honoured);
+      return {
+        model,
+        ...(id ? { id } : {}),
+        ...(honoured?.connection ? { connection: honoured.connection } : {}),
+        ...(pricing ? { pricing } : {}),
+      };
     },
   };
-}
-
-/** The declared model positions, as a diagnostic names them. */
-function describeDeclaredModels(machine: WorkflowMachine): string {
-  const positions: string[] = [];
-  if (machine.spec.settings?.model) positions.push(`settings.model '${machine.spec.settings.model}'`);
-  for (const [state, declaration] of Object.entries(machine.spec.states)) {
-    if (declaration?.model) positions.push(`states.${state}.model '${declaration.model}'`);
-  }
-  return positions.join(", ");
 }
 
 /** Compose one governed agent for `input.machine`. */
@@ -498,7 +534,7 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
   // Which model each state runs on. `workflowModel` is this machine's own —
   // `settings.model` when it declares one — so the graph default follows the
   // workflow rather than the process environment.
-  const { workflowModel, stateModels, graderModels } = resolveStateModels(ctx, target, input.workflow);
+  const { workflowModel, workflowUsage, stateModels, graderModels } = resolveStateModels(ctx, target, input.workflow);
   // Built-ins no state of this workflow discloses, reported so a host sees what
   // the model is never shown: `task`, in every state of every assembly.
   const disclosedAnywhere = new Set(
@@ -553,11 +589,7 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
 
   // Reads the model calls made around a state's own (a summary of the older
   // conversation); a call whose answer names no model is priced as this machine's.
-  const meterModel = modelIdOf(workflowModel) || undefined;
-  const usageMeter = new UsageMeter({
-    ...(ctx.pricing ? { pricing: ctx.pricing } : {}),
-    ...(meterModel ? { modelId: meterModel } : {}),
-  });
+  const usageMeter = new UsageMeter(workflowUsage);
 
   const instrumentation = createWorkflowInstrumentation({
     machine: target,
@@ -578,7 +610,6 @@ export async function composeGoverned(ctx: AssemblyContext, input: ComposeInput)
     workflowName: input.workflow,
     trigger: { id: defaultTrigger.id },
     seededVariables,
-    ...(ctx.pricing ? { pricing: ctx.pricing } : {}),
     usageMeter,
     telemetry: ctx.telemetry,
     ...(input.child ? { child: true } : {}),

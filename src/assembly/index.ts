@@ -28,12 +28,13 @@ import { consoleEventHandler, createWorkflowEventEmitter, type WorkflowEventHand
 import type { MountSpec } from "../core/mounts.js";
 import type { SessionStore } from "../core/session-store.js";
 import { DEFAULT_SKILL_SOURCES, discoverSkills, skillPrefixes } from "../core/skills.js";
-import { createUsageTracker, type PricingTable } from "../core/usage.js";
+import { createUsageTracker, type Pricing } from "../core/usage.js";
 import { createWorkspaceContext } from "../core/workspace-context.js";
 import {
   createChatModel,
   loadDotenv,
   loadEnv,
+  defaultModelFactory,
   loadPricingEnv,
   type AgentEnv,
   type ModelFactory,
@@ -49,6 +50,7 @@ import { WorkflowMachine } from "../machine/machine.js";
 import { assertNoReservedToolNames } from "../machine/tool-names.js";
 import { resolveToolPaths, type ToolPaths } from "../machine/tool-paths.js";
 import { resolveToolConnections } from "../machine/tool-connections.js";
+import { modelSelectionKey, type ModelSelection } from "../machine/types.js";
 import { toolPathsFromMetadata } from "../workflow/agent-tools.js";
 import type { ImageReadOptions } from "./image-reads.js";
 import { DEFAULT_TRIGGER_ID, resolveTrigger, type TriggerInput } from "../machine/triggers.js";
@@ -307,9 +309,10 @@ export interface CreateAgentParams {
   /**
    * Token prices in USD per 1M tokens, keyed by model id (`default` applies to
    * any). Makes `costUsd` appear on usage events, in artifacts and in the CLI
-   * footer; without pricing, cost is omitted — never guessed.
+   * footer; without pricing, cost is omitted — never guessed. A function of the
+   * declared model instead, for a host whose connections price one id differently.
    */
-  pricing?: PricingTable;
+  pricing?: Pricing;
   /**
    * Pins the date and time a governed agent's prompt states as "now", for cases
    * and evaluations whose data carries dates: an ISO 8601 date (`2026-03-20`,
@@ -426,44 +429,43 @@ export async function createAgent(params: CreateAgentParams = {}): Promise<Agent
       });
     }
   }
-  // The model a *state* runs on: a workflow may name an id at either position
+  // The model a *state* runs on: a workflow may name one at either position
   // (`settings.model`, a state's `model`), resolved through the same factory seam
-  // as every other model and memoized per distinct id, so one model is built per
-  // id per assembly however many turns run on it.
+  // as every other model and memoized per distinct declaration, so one model is
+  // built per declaration per assembly however many turns run on it.
   //
   // An explicit `model` outranks every declared id: a host that constructed an
   // instance means it, and the SDK cannot rebuild that instance under another id
   // without guessing at its provider. The composition says so once (see
   // `resolveStateModels`) rather than ignoring the declaration in silence.
-  const agentModels = new Map<string, BaseChatModel>([["", model]]);
-  const agentModel = (id?: string): BaseChatModel => {
-    const key = params.model !== undefined ? "" : (id ?? "");
+  const modelFactory = params.modelFactory ?? defaultModelFactory;
+  const agentModels = new Map<string, BaseChatModel>();
+  const agentModel = (declared?: ModelSelection): BaseChatModel => {
+    if (params.model !== undefined || declared === undefined) return model;
+    const key = modelSelectionKey(declared);
     let resolved = agentModels.get(key);
     if (!resolved) {
-      resolved = params.modelFactory
-        ? params.modelFactory("agent", env, key)
-        : createChatModel({ ...env(), model: key });
+      resolved = modelFactory("agent", env, declared.id, declared);
       agentModels.set(key, resolved);
     }
     return resolved;
   };
   // Pricing feeds `costUsd` on usage events (host option first, then env).
   const pricing = params.pricing ?? loadPricingEnv();
-  // The model a grader state runs on: the `grader` role, asked for the id its
-  // state declares (else its workflow's `settings.model`), and memoized per
-  // distinct id. A host's factory decides what the role and the id mean; without
-  // one, an explicit `model` outranks every declared id as it does for the
-  // agent, and otherwise the env-configured model runs at the declared id.
+  // The model a grader state runs on: the `grader` role, asked for what its state
+  // declares (else its workflow's `settings.model`), and memoized per distinct
+  // declaration. A host's factory decides what the role and the declaration mean;
+  // without one, an explicit `model` outranks every declaration as it does for the
+  // agent, and otherwise the env-configured model runs as declared.
   const graderModels = new Map<string, BaseChatModel>();
-  const graderModel = (id?: string): BaseChatModel => {
-    const key = id ?? "";
+  const graderModel = (declared?: ModelSelection): BaseChatModel => {
+    const key = declared ? modelSelectionKey(declared) : "";
     let resolved = graderModels.get(key);
     if (!resolved) {
-      resolved = params.modelFactory
-        ? params.modelFactory("grader", env, id)
-        : params.model !== undefined || id === undefined
+      resolved =
+        !params.modelFactory && (params.model !== undefined || declared === undefined)
           ? model
-          : createChatModel({ ...env(), model: id });
+          : modelFactory("grader", env, declared?.id, declared);
       graderModels.set(key, resolved);
     }
     return resolved;
@@ -484,7 +486,7 @@ export async function createAgent(params: CreateAgentParams = {}): Promise<Agent
     telemetry,
     model,
     agentModel,
-    honoursDeclaredModels: params.model === undefined,
+    declaredModels: params.model !== undefined ? "instance" : params.modelFactory ? "factory" : "env",
     graderModel,
     skillSources,
     skillRegistry,

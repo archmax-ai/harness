@@ -59,10 +59,11 @@ Precedence, most specific first:
 3. An explicit `model` or `modelFactory` passed to `createAgent`
 4. `ARCHMAX_MODEL`
 
-A declared id is resolved over the endpoint and credentials configured above, so
-the id is the one thing that changes. Sampling stays environment configuration
-(`ARCHMAX_TEMPERATURE`, `ARCHMAX_MAX_TOKENS`), because an id is all a workflow
-declares. See [`model`](/reference/machine-spec/#model).
+A declared model runs on the endpoint and credentials configured above. Its id
+changes, and its reasoning effort when it declares one
+(`model: { id, reasoningEffort }`); sampling stays environment configuration
+(`ARCHMAX_TEMPERATURE`, `ARCHMAX_MAX_TOKENS`). A declared `connection` needs a host
+that resolves it. See [`model`](/reference/machine-spec/#model).
 
 One exception matters if you embed the SDK. An explicit `model` **instance**
 handed to `createAgent` outranks every declared id, because the SDK cannot
@@ -70,8 +71,8 @@ rebuild a host's model under another id. Assembly emits one warning naming the
 ids it made inert.
 
 Pass a `modelFactory` instead. It is called for the `agent` and `grader` roles
-with the declared id as its `requested` argument: a grader state's own `model`,
-else `settings.model`. The `judge` role (the case judge) is called without one,
+with the declared id as its `requested` argument and the whole declaration as
+`declared`: a state's own `model`, else `settings.model`. The `judge` role (the case judge) is called without one,
 and `tests.judge.model` arrives in the `env` the factory is handed. The roles are
 `ModelRole = "agent" | "judge" | "grader"`; there is no `rubric` role.
 
@@ -136,7 +137,8 @@ the input tokens left over, so every token is charged once.
 For per-model rates, pass the `pricing` option instead, keyed by model id. These
 variables price every model the same, because they populate a `default` entry
 that matches whatever is running. That matters for a workflow that runs its
-states on different models.
+states on different models. A host with several model connections can pass
+[`pricing` as a function](/reference/public-api/#pricing-cost) of the declared model.
 
 A keyed table resolves against the id the response reported, then against the id
 the runtime asked the endpoint to run. That second lookup keeps a workload priced

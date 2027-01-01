@@ -9,6 +9,24 @@ Newest first. Each section says what changed and links to the guide that describ
 as it is today; the guides themselves describe only the present. Every release also has
 [GitHub release notes](https://github.com/archmax-ai/harness/releases) listing its pull requests.
 
+## 2.13.0
+
+A workflow can name the connection its model is called through.
+
+- **`model` takes a mapping.** `settings.model` and a state's `model` accept
+  `{ id, connection?, reasoningEffort? }` beside the id string. `connection` names a model
+  connection of the host's environment, so one workflow can run on another provider's model. See
+  [`model`](/reference/machine-spec/#model).
+- **`modelFactory` receives it** as a fourth argument, `declared`. Existing factories keep working.
+  Without a factory the id and the effort run on the configured endpoint, and assembly warns about
+  the connection.
+- **`pricing` may be a function** of the declared model, and a `model-usage` event carries the
+  declared `connection`. See [`pricing`](/reference/public-api/#pricing-cost).
+- `WorkflowMachine.modelFor()` returns the declaration as `{ id, connection?, reasoningEffort? }`
+  instead of the id, and `declaredModels()` lists the positions that declare one.
+- **The authoring skill** tells authors to fix the rule a failure shows and never the single example,
+  and its skeleton no longer denies `archmax_reset`.
+
 ## 2.12.0
 
 A human state says who decides.

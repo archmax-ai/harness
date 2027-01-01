@@ -54,6 +54,8 @@ export {
   workflowToolsConfigSchema,
   workflowSkillsConfigSchema,
   machineSettingsSchema,
+  /** How a workflow or a state names its model: an id, or `{ id, connection?, reasoningEffort? }`. */
+  modelDeclarationSchema,
   workflowTestsConfigSchema,
   runtimeMetadataSchema,
   /** The loose slot for host metadata at the root and on a state. */
@@ -86,14 +88,20 @@ export type {
   WorkflowToolsConfig,
   WorkflowSkillsConfig,
   MachineSettings,
+  ModelDeclaration,
+  ModelSelection,
   WorkflowTestsConfig,
   RuntimeMetadata,
   TriggerDeclaration,
   SpecMetadata,
   SignatureEntryDeclaration,
 } from "../machine/types.js";
-/** Whether a spec declares itself out of service (`disabled: true`). */
-export { specDisabled } from "../machine/types.js";
+export {
+  /** Whether a spec declares itself out of service (`disabled: true`). */
+  specDisabled,
+  /** A model declaration in its one full shape, whichever way it is written. */
+  modelSelectionOf,
+} from "../machine/types.js";
 
 // --- Validation and advisories --------------------------------------------------
 

@@ -5,13 +5,17 @@
  * answered each turn — the parked state's for a reply, the child's own spec for
  * a sub-workflow — not merely which id was requested.
  */
-import { afterEach, describe, expect, it } from "vitest";
-import { workflowToolName } from "../index.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PricingTable } from "../core/usage.js";
+import type { ModelFactory } from "../env.js";
+import { createAgent, workflowToolName, type WorkflowLifecycleEvent } from "../index.js";
+import type { ModelSelection } from "../machine/types.js";
 import {
   advanceTo,
   assemble,
   AGENTS_MD,
   cleanupWorkspaces,
+  eventsOf,
   makeWorkspace,
   ScriptedModel,
   turn,
@@ -176,5 +180,104 @@ describe("a delegated workflow", () => {
     expect(bench.callsFor("parent-model")).toBeGreaterThan(0);
     // The child answered on the default model, never on the parent's.
     expect(bench.callsFor("")).toBeGreaterThan(0);
+  });
+});
+
+describe("a workflow that names its model's connection", () => {
+  const declared = { id: "large-model", connection: "reviews", reasoningEffort: "high" };
+  const PRICES: Record<string, PricingTable> = {
+    "": { default: { input: 1 } },
+    reviews: { default: { input: 5 } },
+    drafts: { default: { input: 2 } },
+  };
+  /** triage (workflow model) → draft (the same id elsewhere) → judge (a grader) → done. */
+  const SPEC = {
+    runtime: RUNTIME,
+    settings: { model: declared },
+    states: {
+      triage: { triggers: { manual: null }, transitions: [{ to: "draft", description: "hand over" }] },
+      draft: {
+        model: { id: "large-model", connection: "drafts" },
+        transitions: [{ to: "judge", description: "the draft is ready" }],
+      },
+      judge: {
+        type: "grader",
+        instructions: "Advance to done when the draft is ready.",
+        transitions: [{ to: "done", description: "it is ready" }],
+      },
+      done: { model: "small-model" },
+    },
+  };
+
+  /** A scripted model per role and declaration, each call reporting a million input tokens. */
+  function factory() {
+    const usage = { input: 1_000_000, output: 0 };
+    const script: Record<string, ScriptedTurn[]> = {
+      "agent:large-model@reviews": [{ ...advanceTo("draft", "triaged"), usage }],
+      "agent:large-model@drafts": [{ ...advanceTo("judge", "drafted"), usage }],
+      "grader:large-model@reviews": [{ ...advanceTo("done", "ready"), usage }],
+      "agent:small-model@": [{ reply: "Done.", usage }],
+    };
+    const asked: { role: string; requested?: string; declared?: ModelSelection }[] = [];
+    const modelFactory: ModelFactory = (role, _env, requested, selection) => {
+      asked.push({ role, ...(requested ? { requested } : {}), ...(selection ? { declared: selection } : {}) });
+      const key = `${role}:${selection?.id ?? ""}@${selection?.connection ?? ""}`;
+      return new ScriptedModel(script[key] ?? [], { model: selection?.id ?? "default" }) as never;
+    };
+    return { asked, modelFactory };
+  }
+
+  it("hands the factory each declaration whole, and builds one model per declaration and role", async () => {
+    const { asked, modelFactory } = factory();
+    const { agent, events } = await assemble(workspaceWith(SPEC), { modelFactory });
+    await turn(agent, "s1", "please handle this");
+
+    expect(asked).toEqual([
+      { role: "agent" },
+      { role: "agent", requested: "large-model", declared },
+      { role: "agent", requested: "large-model", declared: { id: "large-model", connection: "drafts" } },
+      { role: "grader", requested: "large-model", declared },
+      { role: "agent", requested: "small-model", declared: { id: "small-model" } },
+    ]);
+    expect(eventsOf(events, "warning").filter(({ message }) => /model/.test(message))).toEqual([]);
+  });
+
+  it("prices and attributes each call by the connection its state declares", async () => {
+    const { modelFactory } = factory();
+    const { agent, events } = await assemble(workspaceWith(SPEC), {
+      modelFactory,
+      params: { pricing: (model) => PRICES[model?.connection ?? ""] },
+    });
+    await turn(agent, "s1", "please handle this");
+
+    const calls = eventsOf(events, "model-usage");
+    expect(calls.map(({ state, model, connection, costUsd }) => ({ state, model, connection, costUsd }))).toEqual([
+      { state: "triage", model: "large-model", connection: "reviews", costUsd: 5 },
+      { state: "draft", model: "large-model", connection: "drafts", costUsd: 2 },
+      { state: "judge", model: "large-model", connection: "reviews", costUsd: 5 },
+      { state: "done", model: "small-model", connection: undefined, costUsd: 1 },
+    ]);
+    expect((await agent.sessions.get("s1"))?.usage?.costUsd).toBeCloseTo(13, 6);
+  });
+
+  it("says so once when nothing can resolve the connection, and runs the id on the one endpoint", async () => {
+    vi.stubEnv("ARCHMAX_API_BASE_URL", "https://example.test/v1");
+    vi.stubEnv("ARCHMAX_API_KEY", "key");
+    vi.stubEnv("ARCHMAX_MODEL", "env-model");
+    try {
+      const events: WorkflowLifecycleEvent[] = [];
+      await createAgent({
+        workflow: "w",
+        workspace: { rootDir: workspaceWith(SPEC) },
+        onEvent: (event) => events.push(event),
+      });
+      const named = events.filter((event) => event.type === "warning" && event.message.includes("model connection"));
+      expect(named).toHaveLength(1);
+      expect(named[0]).toMatchObject({
+        message: expect.stringContaining("settings.model ('reviews'), states.draft.model ('drafts')"),
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

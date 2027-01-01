@@ -52,22 +52,49 @@ const POSITIVE = "must be a positive number";
 
 const positiveInt = z.number({ error: POSITIVE }).int(POSITIVE).positive(POSITIVE);
 
+const MODEL_SHAPE =
+  "must be a model id string (e.g. 'gpt-5-mini') or '{ id, connection?, reasoningEffort? }'. The " +
+  "endpoint, credentials and sampling (temperature, max tokens) are the assembly's " +
+  "configuration (ARCHMAX_* or a host's modelFactory), not a workflow's.";
+
+/** A name only the host can judge: any string that is not blank. */
+const opaqueName = z.string(NON_EMPTY).refine((value) => value.trim() !== "", NON_EMPTY);
+
 /**
- * A model id, and only an id: the one spelling of "which model runs this" in the
- * schema, shared by `settings.model` and a state's `model`. Never an
- * endpoint, credentials or sampling knobs — a declared id is resolved over the
- * endpoint and credentials the assembly is already configured with, so an object
- * value is refused with the sentence that says where those belong. The id itself
- * is opaque: only the endpoint can judge it, so a new model needs no release.
+ * @see ModelSelection
+ *
+ * `connection` names a model connection of the host's environment, as a trigger's
+ * names an access connection; where it points and what it signs with stay the host's.
  */
-const modelId = z
-  .string({
-    error:
-      "must be a model id string (e.g. 'gpt-5-mini'). Only the id is declared here — the " +
-      "endpoint, credentials and sampling (temperature, max tokens) are the assembly's " +
-      "configuration (ARCHMAX_* or a host's modelFactory), not a workflow's.",
-  })
-  .refine((value) => value.trim() !== "", NON_EMPTY);
+export const modelSelectionSchema = z.strictObject(
+  { id: opaqueName, connection: opaqueName.optional(), reasoningEffort: opaqueName.optional() },
+  {
+    error: (issue) =>
+      issue.code === "unrecognized_keys"
+        ? `${MODEL_SHAPE} It takes no ${issue.keys.map((key) => `'${key}'`).join(", ")}.`
+        : undefined,
+  },
+);
+
+/**
+ * @see ModelDeclaration
+ *
+ * The one spelling of "which model runs this", shared by `settings.model` and a
+ * state's `model`. Never an endpoint, credentials or a sampling knob: a key for
+ * one is refused with the sentence that says where those belong. The names
+ * themselves are opaque, so a new model needs no release.
+ */
+export const modelDeclarationSchema = z.union([opaqueName, modelSelectionSchema], {
+  error: (issue) => {
+    if (issue.code !== "invalid_union") return undefined;
+    const { input } = issue;
+    if (typeof input === "string") return NON_EMPTY;
+    const isObject = input !== null && typeof input === "object" && !Array.isArray(input);
+    if (!isObject) return MODEL_SHAPE;
+    // A mapping that is one all the same is refused by its own schema; this one lacks its id.
+    return `${MODEL_SHAPE} 'id' ${NON_EMPTY}.`;
+  },
+});
 
 /** A run-variable name: snake_case, never dotted. */
 const variableName = z
@@ -712,7 +739,7 @@ export const machineStateSchema = z
     triggers: stateTriggersSchema.optional(),
     script: codeScriptPathSchema.optional(),
     budget: stateBudgetSchema.optional(),
-    model: modelId.optional(),
+    model: modelDeclarationSchema.optional(),
     on_error: nonEmptyString.optional(),
     tools: toolsBlockSchema.optional(),
     skills: skillsBlockSchema.optional(),
@@ -789,7 +816,7 @@ export const workflowMountsConfigSchema = z
 /** @see MachineSettings — delegation bounds are the dispatcher's configuration, not settings here. */
 export const machineSettingsSchema = z
   .object({
-    model: modelId.optional(),
+    model: modelDeclarationSchema.optional(),
     timeoutMs: z.number().int().positive().optional(),
     memoryLimitBytes: z.number().int().positive().optional(),
     maxPtcCalls: z.number().int().min(0).nullable().optional(),

@@ -314,6 +314,8 @@ export type WorkflowEventPayload =
       cacheReadTokens?: number;
       cacheCreationTokens?: number;
       model?: string;
+      /** The model connection the workflow declares for the state's model; absent when it names none. */
+      connection?: string;
       costUsd?: number;
       /**
        * Set on a call that is not the state's own: one made around it, whose

@@ -32,6 +32,7 @@ import {
 } from "./tool-paths.js";
 import { NO_TOOL_CONNECTIONS, connectionOf, type ToolConnectionTable } from "./tool-connections.js";
 import {
+  modelSelectionOf,
   specDisabled,
   type AllowEntry,
   type ForbidEntry,
@@ -39,6 +40,8 @@ import {
   type AuthoringAccess,
   type MachineSpec,
   type MachineTransition,
+  type ModelDeclaration,
+  type ModelSelection,
   type StateType,
 } from "./types.js";
 
@@ -282,28 +285,30 @@ export class WorkflowMachine {
   }
 
   /**
-   * The model id `state`'s turns run on, or `undefined` when the workflow leaves
-   * the choice to the assembly. The one place the chain is derived — the state's
-   * `model`, else the root's `settings.model` — so nothing re-implements the
-   * precedence. An unknown slug reads as the workflow's own declaration, which is
-   * what the runtime wants for a position it cannot resolve.
+   * The model `state`'s turns run on, or `undefined` when the workflow leaves the
+   * choice to the assembly. The one place the chain is derived — the state's
+   * `model`, else the root's `settings.model`, each taken whole — so nothing
+   * re-implements the precedence. An unknown slug reads as the workflow's own
+   * declaration, which is what the runtime wants for a position it cannot resolve.
    */
-  modelFor(state: string): string | undefined {
-    return this.spec.states[state]?.model ?? this.spec.settings?.model;
+  modelFor(state: string): ModelSelection | undefined {
+    const declared = this.spec.states[state]?.model ?? this.spec.settings?.model;
+    return declared === undefined ? undefined : modelSelectionOf(declared);
   }
 
   /**
-   * Every distinct model id this spec declares, in a stable order (the root's
-   * first, then each state's in declaration order). What assembly builds a model
-   * for, and what it names when an explicit `model` instance makes them inert.
+   * Every position of this spec that declares a model, in a stable order (the
+   * root's first, then each state's in declaration order): what assembly names
+   * when nothing can honour a declaration.
    */
-  declaredModels(): string[] {
-    const ids = new Set<string>();
-    if (this.spec.settings?.model) ids.add(this.spec.settings.model);
-    for (const state of Object.values(this.spec.states)) {
-      if (state?.model) ids.add(state.model);
-    }
-    return [...ids];
+  declaredModels(): { at: string; model: ModelSelection }[] {
+    const declared: { at: string; model: ModelSelection }[] = [];
+    const add = (at: string, model: ModelDeclaration | undefined) => {
+      if (model !== undefined) declared.push({ at, model: modelSelectionOf(model) });
+    };
+    add("settings.model", this.spec.settings?.model);
+    for (const [slug, state] of Object.entries(this.spec.states)) add(`states.${slug}.model`, state?.model);
+    return declared;
   }
 
   // --- Skills ---------------------------------------------------------------------

@@ -31,6 +31,22 @@ describe("a state's model", () => {
     expect(warning?.message).toContain("changes nothing");
   });
 
+  it("compares what is declared, not how it is written", () => {
+    const warned = (root: unknown, own: unknown) =>
+      lintSpec(
+        specWith({
+          settings: { model: root } as never,
+          states: {
+            triage: { triggers: { manual: null }, model: own as never, transitions: [{ to: "done", description: "Test edge to done." }] },
+            done: {},
+          },
+        }),
+      ).some((f) => f.field === "states.triage.model");
+    expect(warned("small-model", { id: "small-model" })).toBe(true);
+    expect(warned({ id: "small-model", connection: "reviews" }, "small-model")).toBe(false);
+    expect(warned("small-model", { id: "small-model", reasoningEffort: "high" })).toBe(false);
+  });
+
   it("says nothing when it names a different id, or when only one position declares one", () => {
     const different = lintSpec(
       specWith({

@@ -87,6 +87,13 @@ export function automatedOutcomeOf(message: unknown): AutomatedOutcome | undefin
   return outcome && typeof outcome === "object" ? (outcome as AutomatedOutcome) : undefined;
 }
 
+export interface GraderModel {
+  model: BaseChatModel;
+  id?: string;
+  connection?: string;
+  pricing?: PricingTable;
+}
+
 export interface AutomatedStatesContext {
   machine: WorkflowMachine;
   emit: WorkflowEventEmitter;
@@ -96,9 +103,8 @@ export interface AutomatedStatesContext {
   /** Runs a code state's script, reading it from the authoring backend. */
   codeExecutor: ScriptExecutor;
   resolveScript: CodeScriptResolver;
-  /** The model a grader state runs on, and its id when the instance exposes one. */
-  graderModel(state: string): { model: BaseChatModel; id?: string };
-  pricing?: PricingTable;
+  /** The model a grader state runs on: its id when the instance exposes one, its declared connection, its prices. */
+  graderModel(state: string): GraderModel;
   /** The `file` type's runtime check for a session in a state; omitted, a `file` value is held to its shape alone. */
   files?: (state: string, variables: VariableStore) => FileValueCheck;
   /** The sub-runs the session's calls dispatched since the last drain, as trail steps. */
@@ -201,13 +207,14 @@ export async function runAutomatedStep(ctx: AutomatedStatesContext, request: Aut
     }));
   } else {
     emit({ type: "grader-start", state });
-    const { model, id } = ctx.graderModel(state);
+    const { model, id, connection, pricing } = ctx.graderModel(state);
     ({ error, usage } = await runGraderState({
       machine,
       emit,
       sessionId,
       ...(ctx.telemetry ? { telemetry: ctx.telemetry } : {}),
-      ...(ctx.pricing ? { pricing: ctx.pricing } : {}),
+      ...(pricing ? { pricing } : {}),
+      ...(connection ? { connection } : {}),
       state,
       model,
       ...(id ? { modelId: id } : {}),
