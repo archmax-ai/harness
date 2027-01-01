@@ -10,7 +10,6 @@ import { AIMessage, RemoveMessage } from "@langchain/core/messages";
 import { v4 as uuidv4 } from "@langchain/core/utils/uuid";
 import { createMiddleware } from "langchain";
 import type { AgentMiddleware } from "langchain";
-import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { CODE_SESSION, type ScriptExecutor } from "../sandbox/executor.js";
 import type { PtcToolGateway } from "../sandbox/ptc-gateway.js";
 import type { WorkflowMachine } from "../machine/machine.js";
@@ -18,7 +17,7 @@ import type { Workspace } from "../core/workspace.js";
 import { createWorkflowEventEmitter, type WorkflowEventHandler } from "../core/events.js";
 import { createControlTools, transitionUpdate } from "./control-tools.js";
 import type { VariableStore } from "../machine/variables.js";
-import { automatedNoteText, automatedOutcomeOf, type AutomatedOutcome } from "./automated.js";
+import { automatedNoteText, automatedOutcomeOf, type AutomatedOutcome, type GraderModel } from "./automated.js";
 import type { CodeScriptResolver } from "./code-state.js";
 import { checkReturns } from "./returns-check.js";
 import { fileGovernance, fileValueCheck, type FileGovernance } from "./file-values.js";
@@ -46,7 +45,7 @@ import type { GovernanceRule } from "../kernel/kernel.js";
 import { NO_MOUNTS, type MountPrefixes } from "../core/mounts.js";
 import type { SkillRegistry } from "../core/skills.js";
 import type { FrameworkRuntime, WorkflowRequestState } from "../core/deepagents.js";
-import { addSummaries, extractUsage, summarizeUsage, type PricingTable, type UsageSummary } from "../core/usage.js";
+import { addSummaries, extractUsage, summarizeUsage, type UsageSummary } from "../core/usage.js";
 import { accountedCall, type UsageMeter } from "../core/usage-meter.js";
 import type { Telemetry } from "../core/telemetry.js";
 import { routeFailure } from "./on-error.js";
@@ -96,7 +95,7 @@ export interface WorkflowMiddlewareOptions {
   /** Resolves a code state's declared `script:` to its authoring-backend path. */
   resolveCodeScript: CodeScriptResolver;
   /** The model a grader state runs on, and its id when the instance exposes one. */
-  graderModel(state: string): { model: BaseChatModel; id?: string };
+  graderModel(state: string): GraderModel;
   /** Consumer rules, evaluated after the safety and `policy` rules, before per-state defaults. */
   policyRules?: GovernanceRule[];
   /** The workspace's resolved mount keys, so the kernel's read-only rule can classify authored paths. */
@@ -121,8 +120,6 @@ export interface WorkflowMiddlewareOptions {
   trigger?: { id: string };
   /** Host-seeded run variables, applied at each turn boundary (already locked). */
   seededVariables?: VariableStore;
-  /** Token prices used to attach `costUsd` to usage events. */
-  pricing?: PricingTable;
   /** What reads the model calls made around a state's own: reported and committed by the model step that follows them. */
   usageMeter?: UsageMeter;
   /** Where the model-call and tool-call spans go: the assembly's telemetry. */
@@ -173,7 +170,7 @@ const asHookResult = (update: WorkflowUpdate | undefined) => update as never;
  * turn and suspension.
  */
 export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): WorkflowInstrumentation {
-  const { machine, ptcGateway, subWorkflows, onEvent, pricing, stateModels } = opts;
+  const { machine, ptcGateway, subWorkflows, onEvent, stateModels } = opts;
   const emit = createWorkflowEventEmitter(onEvent);
 
   const sessionIdOf = (runtime: unknown): string =>
@@ -205,7 +202,6 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
     skills: opts.skills ?? new Map(),
     shaping: opts.promptShaping ?? {},
     ...(opts.stateModels ? { stateModels: opts.stateModels } : {}),
-    ...(pricing ? { pricing } : {}),
     ...(opts.telemetry ? { telemetry: opts.telemetry } : {}),
     ...(ptcGateway ? { ptcGateway } : {}),
     ...(subWorkflows ? { subWorkflows } : {}),
@@ -215,7 +211,6 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
       codeExecutor: opts.codeExecutor,
       resolveScript: opts.resolveCodeScript,
       graderModel: opts.graderModel,
-      ...(pricing ? { pricing } : {}),
     },
     sessionIdOf,
   });
@@ -334,6 +329,7 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
             state: workflowState,
             ...call.usage,
             ...(call.model ? { model: call.model } : {}),
+            ...(call.connection ? { connection: call.connection } : {}),
             auxiliary: true,
           });
           spend(call.usage);
@@ -351,12 +347,14 @@ export function createWorkflowInstrumentation(opts: WorkflowMiddlewareOptions): 
             // model it built. The id used is reported, so a host can attribute
             // the call to a model rather than to nothing.
             const modelId = extracted.model ?? stateModels?.idFor(workflowState);
-            const summary = summarizeUsage(extracted.usage, pricing, modelId);
+            const summary = summarizeUsage(extracted.usage, stateModels?.pricingFor(workflowState), modelId);
+            const connection = stateModels?.connectionFor(workflowState);
             emit({
               type: "model-usage",
               state: workflowState,
               ...summary,
               ...(modelId ? { model: modelId } : {}),
+              ...(connection ? { connection } : {}),
             });
             spend(summary);
           }

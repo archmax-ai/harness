@@ -16,7 +16,7 @@ import { ADD_MESSAGE_TOOL, ADVANCE_TOOL, DEFAULT_TOOLS, STATE_TYPE_TOOLS } from 
 import { BUILT_IN_TOOL_PATHS, MUTATING_ACCESSES, SCRATCHPAD_ACCESSES } from "./tool-paths.js";
 import { normalizeSignature } from "./signature.js";
 import { declaredVariableNames } from "./triggers.js";
-import type { AllowEntry, MachineSpec } from "./types.js";
+import { modelSelectionKey, modelSelectionOf, type AllowEntry, type MachineSpec } from "./types.js";
 import { TRIGGER_VARIABLE } from "./variables.js";
 
 /** The block keys the SDK defines; anything else on a declaration is the host's. */
@@ -170,15 +170,18 @@ export function lintSpec(spec: MachineSpec): Diagnostic[] {
     const at = `states.${slug}`;
     const transitions = state.transitions ?? [];
 
-    // A state's model overrides the workflow's; naming the same id overrides it
+    // A state's model overrides the workflow's; naming the same one overrides it
     // with itself, which reads as a deliberate choice while changing nothing.
-    if (state.model !== undefined && state.model === spec.settings?.model) {
-      warn(
-        `${at}.model`,
-        `State '${slug}' declares model '${state.model}', which is already ` +
-          `'settings.model' for the whole workflow; the entry changes nothing. Drop it, or name ` +
-          `a different id if this state should run on another model.`,
-      );
+    if (state.model !== undefined && spec.settings?.model !== undefined) {
+      const own = modelSelectionOf(state.model);
+      if (modelSelectionKey(own) === modelSelectionKey(modelSelectionOf(spec.settings.model))) {
+        warn(
+          `${at}.model`,
+          `State '${slug}' declares model '${own.id}', which is already ` +
+            `'settings.model' for the whole workflow; the entry changes nothing. Drop it, or name ` +
+            `a different one if this state should run on another model.`,
+        );
+      }
     }
 
     // A state's list adds; only its `forbid` takes away, so an entry the workflow

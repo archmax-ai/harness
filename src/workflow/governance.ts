@@ -89,6 +89,10 @@ export interface StateModels {
    * hold the id it asked for and still report no cost.
    */
   idFor(state: string): string | undefined;
+  /** The table that prices this state's calls: its declared model's, where the host prices models apart. */
+  pricingFor(state: string): PricingTable | undefined;
+  /** The model connection the spec declares for this state's model, reported with its usage. */
+  connectionFor(state: string): string | undefined;
 }
 
 export interface PromptShaping {
@@ -119,8 +123,6 @@ export interface GovernanceContext {
     AutomatedStatesContext,
     "dispatchSteps" | "machine" | "emit" | "mountPrefixes" | "files" | "ptcGateway" | "telemetry"
   >;
-  /** Token prices, so a model call's span carries the cost its `model-usage` event does. */
-  pricing?: PricingTable;
   /** Where the model-call and tool-call spans go; omitted, they parent to whatever context is active. */
   telemetry?: Telemetry;
   sessionIdOf(runtime: unknown): string;
@@ -526,6 +528,7 @@ export function createGovernance(ctx: GovernanceContext): Governance {
     // The call's span, active around the handler so the provider's request nests
     // under it; priced by the id `afterModel` prices its `model-usage` event by.
     const modelId = ctx.stateModels?.idFor(workflowState);
+    const pricing = ctx.stateModels?.pricingFor(workflowState);
     const requestModel = modelId ?? (modelIdOf(request.model) || undefined);
     const span = telemetry.modelCall({
       sessionId,
@@ -533,7 +536,7 @@ export function createGovernance(ctx: GovernanceContext): Governance {
       role: "agent",
       model: request.model,
       ...(requestModel ? { requestModel } : {}),
-      ...(ctx.pricing ? { pricing: ctx.pricing } : {}),
+      ...(pricing ? { pricing } : {}),
       ...(modelId ? { pricingModel: modelId } : {}),
     });
 

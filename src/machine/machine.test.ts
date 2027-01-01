@@ -1158,22 +1158,29 @@ describe("the model a state runs on", () => {
     },
   };
 
-  it("reads the state's id, then the workflow's", () => {
+  it("reads the state's model, then the workflow's", () => {
     const machine = WorkflowMachine.fromSpec(spec);
-    expect(machine.modelFor("draft")).toBe("large-model");
-    expect(machine.modelFor("triage")).toBe("small-model");
+    expect(machine.modelFor("draft")).toEqual({ id: "large-model" });
+    expect(machine.modelFor("triage")).toEqual({ id: "small-model" });
+  });
+
+  it("takes the more specific declaration whole, never one's id with the other's connection", () => {
+    const connected = { id: "small-model", connection: "reviews", reasoningEffort: "high" };
+    const machine = WorkflowMachine.fromSpec({ ...spec, settings: { model: connected } });
+    expect(machine.modelFor("triage")).toEqual(connected);
+    expect(machine.modelFor("draft")).toEqual({ id: "large-model" });
   });
 
   it("leaves the choice to the assembly when neither position names one", () => {
     const machine = WorkflowMachine.fromSpec({ states: spec.states });
-    expect(machine.modelFor("draft")).toBe("large-model");
+    expect(machine.modelFor("draft")).toEqual({ id: "large-model" });
     expect(machine.modelFor("triage")).toBeUndefined();
   });
 
-  it("lists every distinct declared id, the workflow's first", () => {
+  it("lists every position that declares a model, the workflow's first", () => {
     expect(WorkflowMachine.fromSpec(spec).declaredModels()).toEqual([
-      "small-model",
-      "large-model",
+      { at: "settings.model", model: { id: "small-model" } },
+      { at: "states.draft.model", model: { id: "large-model" } },
     ]);
     expect(WorkflowMachine.fromSpec({ states: { a: {} } }).declaredModels()).toEqual([]);
   });

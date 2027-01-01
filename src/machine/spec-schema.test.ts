@@ -646,13 +646,35 @@ describe("document-level rules", () => {
     expect(stateIssues[0]?.message).toContain("non-empty");
   });
 
-  it("rejects a model block, naming what belongs to the assembly instead", () => {
-    const issues = issuesFor({
-      states: { start: { triggers: { manual: null }, model: { id: "small-model", temperature: 0.2 } } },
+  it("accepts a model with its connection and reasoning effort, and keeps it as written", () => {
+    const model = { id: "large-model", connection: "reviews", reasoningEffort: "high" };
+    const result = parseMachineSpec({
+      settings: { model },
+      states: { start: { triggers: { manual: null }, model: { id: "small-model" } } },
     });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.spec.settings?.model).toEqual(model);
+      expect(result.spec.states?.start?.model).toEqual({ id: "small-model" });
+    }
+  });
+
+  it.each([
+    ["a sampling knob", { id: "small-model", temperature: 0.2 }, "'temperature'"],
+    ["a credential", { id: "small-model", apiKey: "secret" }, "'apiKey'"],
+    ["no id", { connection: "reviews" }, "'id'"],
+  ])("rejects a model mapping with %s, naming it and what belongs to the assembly", (_case, model, named) => {
+    const issues = issuesFor({ states: { start: { triggers: { manual: null }, model } } });
+    expect(issues).toHaveLength(1);
     expect(issues[0]?.path).toBe("states.start.model");
     expect(issues[0]?.message).toContain("must be a model id string");
-    expect(issues[0]?.message).toContain("temperature");
+    expect(issues[0]?.message).toContain("assembly's configuration");
+    expect(issues[0]?.message).toContain(named);
+  });
+
+  it("rejects a blank connection at its own path", () => {
+    const issues = issuesFor({ ...MINIMAL, settings: { model: { id: "small-model", connection: " " } } });
+    expect(issues).toEqual([{ path: "settings.model.connection", message: "must be a non-empty string" }]);
   });
 
   it("rejects a non-string model id", () => {

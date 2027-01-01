@@ -1775,6 +1775,8 @@ describe("the model a state's call runs on", () => {
   const stateModels: import("./middleware.js").StateModels = {
     modelFor: (state) => (state === "g" ? namedModel("state-model") : undefined),
     idFor: (state) => (state === "g" ? "state-model-id" : "graph-default-id"),
+    pricingFor: () => undefined,
+    connectionFor: () => undefined,
   };
 
   it("hands the handler the model that state declared", async () => {

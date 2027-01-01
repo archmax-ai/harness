@@ -150,6 +150,12 @@ Two mistakes to avoid:
 
 A session that completed although a person should have acted lacks a human state.
 
+**Fix the rule, not the example.** A failing session or case shows one input of many. Name
+the rule it breaks, change that rule for every input it governs, and never write the
+example's names, wording or values into the workflow or a script. Then add a case with other
+inputs under the same rule. If only the failing case turns green, or another turns red, the
+change fits the example: take it back.
+
 ## Workspace layout
 
 Nothing else is read.

@@ -137,7 +137,7 @@ states:
 | [`locks`](#locks) | the variables only this state may write |
 | [`on_error`](#on_error) | the state a failure here routes to |
 | [`budget`](#budget) | the state's `timeoutMs` and `maxParks` |
-| [`model`](#model) | the model id this state runs on |
+| [`model`](#model) | the model this state runs on |
 | [`script`](#script) | the file a code state runs |
 | `approvers` | who decides at a human state, where `validate` requires it (see [human-in-the-loop states](/guides/workflow-machine/#human-in-the-loop-states)) |
 | `evidence` | the files a human state always shows the person who decides |
@@ -853,9 +853,7 @@ A grader's own run is bounded by the same 400-step limit and by its
 
 ### `model`
 
-The model id this state's turns run on. An **id only**: the endpoint,
-credentials and sampling (temperature, max tokens) belong to the assembly's
-configuration:
+The model this state's turns run on, as an id or as a mapping:
 
 ```yaml
 settings:
@@ -865,10 +863,20 @@ states:
   triage:                   # runs on gpt-5-mini
     triggers: { manual: }
     transitions: [{ to: draft, description: The case is classified. }]
-  draft:
-    model: claude-opus-5    # this state only
+  draft:                    # this state only
+    model: { id: claude-opus-5, connection: anthropic, reasoningEffort: high }
     transitions: [{ to: done, description: The reply is written. }]
 ```
+
+| Key | Meaning |
+| --- | --- |
+| `id` | the model id; required |
+| `connection` | the model connection of the host's environment it is called through |
+| `reasoningEffort` | the reasoning effort it is asked for |
+
+What a declaration leaves out is the host's to fill. The endpoint, credentials and sampling
+(temperature, max tokens) belong to the assembly's configuration, so a key for one is a load
+error.
 
 Precedence runs most specific first:
 
@@ -877,25 +885,30 @@ Precedence runs most specific first:
 3. whatever the assembly resolved with no id, which is an explicit `model`
    passed to `createAgent`, a `modelFactory`, or `ARCHMAX_MODEL`.
 
-A declared id is resolved over the endpoint and credentials already configured,
-so naming one costs no extra setup.
+The declaration in force replaces a less specific one whole: a state's id never runs on
+`settings.model`'s connection.
 
+- A **connection** is resolved by the host, in its
+  [`modelFactory`](/reference/public-api/#modelfactory-pluggable-model-provider). Without one the
+  runtime has a single endpoint: it runs the id there and emits one warning. An id alone needs no
+  setup, since it runs on the endpoint already configured.
 - The id is **opaque**: nothing validates it against a list, so a new model needs
   no SDK release. The endpoint is what refuses an id it does not serve.
 - A state's model applies to its own turns and to the handoff message of a park
-  it holds. A grader state's `model` is the id its grader runs on, resolved under
+  it holds. A grader state's `model` is the one its grader runs on, resolved under
   the `grader` model role (see
   [grader and code states](/guides/automated-states/#budget-and-model)), and
   the case judge keeps `tests.judge.model`. A code state declares none. A
-  [sub-workflow](/guides/sub-workflows/) resolves the ids its **own**
+  [sub-workflow](/guides/sub-workflows/) resolves the models its **own**
   spec declares.
-- A state that names the same id as `settings.model` gets an `archmax validate`
+- A state that declares the same model as `settings.model` gets an `archmax validate`
   warning: the declaration changes nothing.
 - An explicit `model` **instance** handed to `createAgent` outranks every
   declared id: the SDK will not rebuild a host's model under another id. It
   emits one warning naming the ids it made inert. Pass
   [`modelFactory`](/reference/configuration/) instead, which is called
-  for the `agent` and `grader` roles with the declared id as `requested`.
+  for the `agent` and `grader` roles with the declared id as `requested` and the
+  whole declaration as `declared`.
 
 ### `on_error`
 
@@ -1579,12 +1592,11 @@ settings:
 
 | Key | Meaning |
 | --- | --- |
-| `model` | the model id every state runs on unless it names its own [`model`](#model); overrides `ARCHMAX_MODEL` for this workflow |
+| `model` | the model every state runs on unless it names its own, an id or a mapping as in [`model`](#model); overrides `ARCHMAX_MODEL` for this workflow |
 | `timeoutMs`, `memoryLimitBytes`, `maxPtcCalls`, `maxResultChars` | the sandbox limits, which bound a code state's script too |
 | `wholeGraph` | `true` puts the [workflow map](/guides/workflow-machine/#the-workflow-map), every state with its markers, `summary`, edges and `on_error` route, in the cached prefix so the agent can plan its route. Default `false`: the agent sees only the active state's edges |
 
-`settings.model` is a model id, and that alone. The case judge keeps its own
-(`tests.judge.model`). Delegation bounds are not settings: they are the
+The case judge keeps its own model (`tests.judge.model`). Delegation bounds are not settings: they are the
 dispatcher's configuration (see [sub-workflows](/guides/sub-workflows/)).
 `archmax validate` checks the shape of every field.
 

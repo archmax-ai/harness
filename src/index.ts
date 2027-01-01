@@ -347,7 +347,7 @@ export type {
 export { createUsageTracker } from "./core/usage.js";
 /** Render a usage summary for a footer or a log line. */
 export { formatUsage } from "./core/usage.js";
-export type { UsageSummary, PricingTable } from "./core/usage.js";
+export type { UsageSummary, Pricing, PricingTable } from "./core/usage.js";
 
 // --- Environment --------------------------------------------------------------
 //

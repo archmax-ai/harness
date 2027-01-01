@@ -151,7 +151,7 @@ the workflow map carries it), `evidence` (list of paths),
 `approvers` (list of strings naming who decides at a human state, where lint requires it: see
 "Human-state rules are split between schema and lint"; presented to a reviewer and otherwise
 uninterpreted),
-`triggers`, `script` (a code state's script path), `budget`, `model` (a non-empty model id the
+`triggers`, `script` (a code state's script path), `budget`, `model` (the model the
 state's model calls run on — the agent's turns, or a grader's calls), `on_error` (a state slug),
 `tools` (`allow`, `forbid`), `skills` (`allow`, `forbid`), `mounts` (`allow`, `forbid`),
 `requires` (list of variable names), `locks` (list of variable names the state owns), `metadata`
@@ -882,7 +882,8 @@ entries and the tools blocks"), and no `*` entry reaches the advance.
 
 ### Requirement: Settings, tests, runtime and metadata
 
-`settings` SHALL accept `model` (a non-empty model id every state of this workflow runs on),
+`settings` SHALL accept `model` (the model every state of this workflow runs on, see "A workflow
+and a state may name the model they run on"),
 `timeoutMs` (default 15000 ms for sandbox execution),
 `memoryLimitBytes`, `maxPtcCalls` (integer at least 0, or `null`), `maxResultChars` and
 `wholeGraph` (boolean, default `false`: whether the prompt carries the workflow map, see the
@@ -959,16 +960,26 @@ no `extensions` block.
 A spec SHALL be able to name the model its model calls run on at two positions: `settings.model`
 at the root, applying to every state of that workflow, and `model` on a state, applying to that
 state's model calls — the agent's turns in an agent or human state, the grader's calls in a
-grader state. Each SHALL be a non-empty string naming a **model id only** — never an object,
-never an endpoint, never credentials, and never sampling knobs — so that a declared model is
-resolved over the endpoint and credentials already configured for the assembly. Precedence
-SHALL be, most specific first: the state's `model`, the spec's `settings.model`, then whatever
-the assembly resolved with no id (an explicit `model`, a `modelFactory`, or `ARCHMAX_MODEL`). A
-spec naming neither SHALL behave exactly as before. A code state makes no model call, so a
+grader state. Each SHALL be either a non-empty string, the **model id**, or a mapping of `id`
+(required), `connection` and `reasoningEffort`, each a non-empty string and no other key.
+`connection` SHALL name a model connection in the host's environment, and `reasoningEffort` the
+effort the model is asked for. Neither form SHALL carry an endpoint, credentials or a sampling
+knob: a key for one, like any other unknown key, SHALL be a load error at the declaration,
+naming the key and where such configuration belongs. What a
+declaration leaves out is the assembly's to fill.
+
+Precedence SHALL be, most specific first: the state's `model`, the spec's `settings.model`, then
+whatever the assembly resolved with no id (an explicit `model`, a `modelFactory`, or
+`ARCHMAX_MODEL`). The declaration in force SHALL replace a less specific one whole: a state's id
+SHALL never be combined with the root's connection or effort. A spec naming neither SHALL behave
+exactly as before. A code state makes no model call, so a
 `model` on one is a lint error (see "Keys a state type never reads are lint errors").
 
-The ids SHALL be opaque to the runtime: no allow-list, no provider inference, no validation
-beyond the non-empty string, so a new model id needs no SDK release. Neither key SHALL take any
+The id, the connection and the effort SHALL be opaque to the runtime: no allow-list, no provider
+inference, no validation beyond the non-empty string, so a new model id needs no SDK release. A
+state declaring exactly what `settings.model` declares SHALL be reported as a warning at
+`states.<slug>.model`, the string and the mapping of the same id alone being the same declaration.
+Neither key SHALL take any
 part in governance — naming a model changes which model answers, never which tools or skills a
 state may use — and both SHALL be part of the spec hash, because they change what runs.
 
@@ -978,6 +989,25 @@ state may use — and both SHALL be part of the spec hash, because they change w
   `model: large-model`
 - **THEN** that state's turns run on `large-model`, every other state's turns run on
   `small-model`, and no state runs on `ARCHMAX_MODEL`
+
+#### Scenario: A workflow names a model of another connection
+
+- **WHEN** a spec declares `settings: { model: { id: large-model, connection: reviews,
+  reasoningEffort: high } }`
+- **THEN** it loads clean, and every state without a `model` runs on that declaration
+
+#### Scenario: A state's declaration replaces the root's whole
+
+- **WHEN** the root declares `{ id: large-model, connection: reviews }` and a state declares
+  `model: small-model`
+- **THEN** that state's declaration names `small-model` and no connection
+
+#### Scenario: A declaration holds no endpoint and no credentials
+
+- **WHEN** a spec declares `settings: { model: { id: large-model, apiKey: secret } }`, or a mapping
+  without an `id`
+- **THEN** the spec fails to load with an error at `settings.model` naming `apiKey`, or the missing
+  `id`
 
 #### Scenario: The workflow's model overrides the environment
 

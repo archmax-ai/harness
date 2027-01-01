@@ -7,6 +7,7 @@ import { createFileOperationTools } from "../core/file-operations.js";
 import { z } from "zod";
 import { asCompiledAgentGraph, wholeMessagesField, type CompiledAgentGraph } from "../core/deepagents.js";
 import { TOOL_MOCK_MIDDLEWARE_NAME } from "../core/tool-mocks.js";
+import { pricingTableFor } from "../core/usage.js";
 import { withoutDeletion } from "../core/workspace-router.js";
 import { claudePromptCacheMiddleware } from "../workflow/prompt-cache.js";
 import { createTelemetryMiddleware } from "./telemetry-middleware.js";
@@ -32,10 +33,12 @@ export function composePlain(
   ctx: AssemblyContext,
   systemPrompt: string,
 ): { graph: CompiledAgentGraph; toolMocks: boolean } {
+  // No workflow, so no declared model: every call is the assembly's own model's.
+  const pricing = pricingTableFor(ctx.pricing, undefined);
   // The host's middleware rides after the runtime's own, as on the governed path;
   // the telemetry leads, so a call's span wraps everything the call passes through.
   const middleware = [
-    createTelemetryMiddleware({ telemetry: ctx.telemetry, ...(ctx.pricing ? { pricing: ctx.pricing } : {}) }),
+    createTelemetryMiddleware({ telemetry: ctx.telemetry, ...(pricing ? { pricing } : {}) }),
     todoMiddleware(),
     ...fileReadMiddleware(ctx),
     ...(ctx.params.middleware ?? []),

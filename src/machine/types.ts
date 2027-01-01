@@ -17,6 +17,8 @@ import type {
   runtimeMetadataSchema,
   skillsBlockSchema,
   mountsBlockSchema,
+  modelDeclarationSchema,
+  modelSelectionSchema,
   mountAccessSchema,
   mountGrantEntrySchema,
   signatureEntryObjectSchema,
@@ -135,12 +137,35 @@ export type StateType = z.infer<typeof stateTypeSchema>;
  * agent passes to `archmax_advance`, events, artifacts, test assertions) is a
  * slug.
  *
- * `model` names the model id this state's turns run on — an id only, resolved
- * over the endpoint and credentials the assembly is already configured with. It
- * is the most specific position of the chain state → {@link MachineSettings}
+ * `model` names the model this state's turns run on (see {@link ModelDeclaration}).
+ * It is the most specific position of the chain state → {@link MachineSettings}
  * `model` → the assembly's default, read once through `WorkflowMachine.modelFor`.
  */
 export type MachineState = z.infer<typeof machineStateSchema>;
+
+/**
+ * A model a workflow names: its id, and where the spec says so the model connection
+ * of the host's environment it is called through and the reasoning effort it is
+ * asked for. What is left out is the assembly's to fill.
+ */
+export type ModelSelection = z.infer<typeof modelSelectionSchema>;
+
+/**
+ * How `settings.model` and a state's `model` are written: the id alone, or a
+ * {@link ModelSelection}. Never an endpoint, credentials or sampling, which are the
+ * assembly's configuration.
+ */
+export type ModelDeclaration = z.infer<typeof modelDeclarationSchema>;
+
+/** A declaration in its one full shape: the id alone is the selection that names nothing else. */
+export function modelSelectionOf(declaration: ModelDeclaration): ModelSelection {
+  return typeof declaration === "string" ? { id: declaration } : declaration;
+}
+
+/** What tells two selections apart, and so which model instance a declaration runs on. */
+export function modelSelectionKey(selection: ModelSelection): string {
+  return JSON.stringify([selection.id, selection.connection ?? null, selection.reasoningEffort ?? null]);
+}
 
 /**
  * Workflow-level tool governance. A declared `allow_always` is the whole
@@ -164,10 +189,9 @@ export type WorkflowSkillsConfig = z.infer<typeof workflowSkillsConfigSchema>;
 export type WorkflowMountsConfig = z.infer<typeof workflowMountsConfigSchema>;
 
 /**
- * Sandbox knobs declared at the spec root, plus `model`: the
- * model id every state of this workflow runs on unless the state names its own.
- * An id only — the endpoint, credentials and sampling stay the assembly's
- * configuration — and it overrides `ARCHMAX_MODEL`, not a host's explicit `model`.
+ * Sandbox knobs declared at the spec root, plus `model`: the model every state of
+ * this workflow runs on unless the state names its own (see {@link ModelDeclaration}).
+ * It overrides `ARCHMAX_MODEL`, not a host's explicit `model`.
  */
 export type MachineSettings = z.infer<typeof machineSettingsSchema>;
 

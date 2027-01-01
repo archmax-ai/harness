@@ -72,6 +72,8 @@ Structural assertions are marked ˢ.
 - `calledTool`, `notCalledTool`, `blockedTool` and `usedNoTools` read the agent's calls
   across the whole conversation, not one turn's. They see the `${{name}}` reference the
   agent wrote, not the value: assert a delivered value through its effect instead.
+- **Assert what the workflow promises, not how one answer was worded.** An assertion that only
+  the recorded reply can pass drives the workflow toward that reply.
 - Quote a `/pattern/flags` regex in YAML.
 - `grade` sees what the action's turn said plus the session's messages and tool calls, so it
   can judge what the agent did as well as what it said.

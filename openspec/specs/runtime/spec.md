@@ -797,7 +797,8 @@ After each model call the middleware SHALL emit `agent-text` with the message's 
 committed `messageId`, and `model-usage` with input, output and cache token counts, the `model` the
 call was priced against — the id the response reported, else the id the runtime asked the endpoint
 to run — and `costUsd` only when priced, accumulating the session's `usage` channel. `model` SHALL
-be omitted only when neither source names one. A turn that
+be omitted only when neither source names one. Where the model in force is declared with a
+`connection`, the event SHALL carry it as `connection`, a grader's calls included. A turn that
 fails mid-stream SHALL emit one `agent-text` flagged `partial: true` per streamed message before the
 error propagates. A landed `archmax_set_variables` SHALL emit `variables-set` (names, `locked`,
 `callId`, never values) and, for `title`, `title-set` with the trimmed value; a refused write emits
@@ -846,6 +847,12 @@ A grader's model calls are no model calls of the session's agent: their text SHA
 
 - **WHEN** a grader writes text on a model call before it decides
 - **THEN** no `agent-text-delta` event carries that text
+
+#### Scenario: Usage names the declared connection
+
+- **WHEN** a state declaring `model: { id: large-model, connection: reviews }` makes a model call
+- **THEN** its `model-usage` event carries `connection: "reviews"`, and the event of a state that
+  declares no connection carries none
 
 ### Requirement: A failed tool call is answered, not thrown
 

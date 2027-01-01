@@ -82,6 +82,8 @@ export interface GraderStateRun {
   model: BaseChatModel;
   /** The model's id, for usage events, when the instance exposes one. */
   modelId?: string;
+  /** The model connection the spec declares for the grader's model, for usage events. */
+  connection?: string;
   /** The grader state's tools, governed (controls included). */
   tools: StructuredTool[];
   recorder: StepRecorder;
@@ -189,7 +191,13 @@ export async function runGraderState(run: GraderStateRun): Promise<{ error?: str
       if (!extracted) return undefined;
       const model = extracted.model ?? run.modelId;
       const summary = summarizeUsage(extracted.usage, run.pricing, model);
-      emit({ type: "model-usage", state, ...summary, ...(model ? { model } : {}) });
+      emit({
+        type: "model-usage",
+        state,
+        ...summary,
+        ...(model ? { model } : {}),
+        ...(run.connection ? { connection: run.connection } : {}),
+      });
       usage = usage ? addSummaries(usage, summary) : summary;
       return undefined;
     },

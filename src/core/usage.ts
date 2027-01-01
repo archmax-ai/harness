@@ -9,6 +9,7 @@
  * number someone configured.
  */
 
+import type { ModelSelection } from "../machine/types.js";
 import type { WorkflowEventHandler } from "./events.js";
 
 /** Tokens consumed by one model call, one turn, or a whole session. */
@@ -43,6 +44,19 @@ export interface ModelPricing {
  * `anthropic/claude-sonnet-4.6`), then the `default` key.
  */
 export type PricingTable = Record<string, ModelPricing>;
+
+/**
+ * What a host prices calls with: one table for every model, or a function of the
+ * model a workflow declares, for a host whose connections price one id differently.
+ * The function is called with nothing for the assembly's own model; a model it
+ * returns no table for is unpriced, its cost omitted.
+ */
+export type Pricing = PricingTable | ((model: ModelSelection | undefined) => PricingTable | undefined);
+
+/** The table that prices `model`'s calls: the one table, or the one a pricing function gives for it. */
+export function pricingTableFor(pricing: Pricing | undefined, model: ModelSelection | undefined): PricingTable | undefined {
+  return typeof pricing === "function" ? pricing(model) : pricing;
+}
 
 /** The key used when a price applies to whatever model is configured. */
 export const DEFAULT_PRICING_KEY = "default";

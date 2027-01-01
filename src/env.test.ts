@@ -401,6 +401,22 @@ describe("defaultModelFactory", () => {
       expect(model.model).toBe("model-x");
     }
   });
+
+  it("applies a declared id and reasoning effort over the environment's, on its one endpoint", () => {
+    const env = () => ({ ...FAKE_ENV, reasoningEffort: "low" });
+    const declared = { id: "large-model", connection: "reviews", reasoningEffort: "high" };
+    const built = defaultModelFactory("agent", env, declared.id, declared) as unknown as {
+      model: string;
+      modelKwargs?: unknown;
+      clientConfig: { baseURL?: string };
+    };
+    expect(built.model).toBe("large-model");
+    expect(JSON.stringify(built.modelKwargs)).toContain("high");
+    expect(built.clientConfig.baseURL).toBe(FAKE_ENV.apiBaseUrl);
+
+    const idOnly = defaultModelFactory("agent", env, "small-model", { id: "small-model" }) as unknown as typeof built;
+    expect(JSON.stringify(idOnly.modelKwargs)).toContain("low");
+  });
 });
 
 describe("createJudgeModel model factory routing", () => {

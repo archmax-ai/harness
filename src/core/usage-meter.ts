@@ -22,10 +22,11 @@ import { extractUsage, summarizeUsage, type PricingTable, type UsageSummary } fr
 /** The handler's name: what a child session's caller tells its own meter from the child's by. */
 export const USAGE_METER_NAME = "ArchmaxUsageMeter";
 
-/** One call the meter read: what it consumed, priced where its model is, and the model it ran on. */
+/** One call the meter read: what it consumed, priced where its model is, and the model and declared connection it ran on. */
 export interface MeteredCall {
   usage: UsageSummary;
   model?: string;
+  connection?: string;
 }
 
 const accounted = new AsyncLocalStorage<true>();
@@ -46,13 +47,15 @@ export class UsageMeter extends BaseCallbackHandler {
 
   readonly #pricing: PricingTable | undefined;
   readonly #modelId: string | undefined;
+  readonly #connection: string | undefined;
   readonly #pending = new Map<string, MeteredCall[]>();
 
-  /** `modelId` prices a call whose answer names no model: the model the composition runs on. */
-  constructor(opts: { pricing?: PricingTable; modelId?: string } = {}) {
+  /** `modelId` prices a call whose answer names no model: the model the composition runs on, through `connection`. */
+  constructor(opts: { pricing?: PricingTable; modelId?: string; connection?: string } = {}) {
     super();
     this.#pricing = opts.pricing;
     this.#modelId = opts.modelId;
+    this.#connection = opts.connection;
   }
 
   /** One meter per composition: LangChain's copy of a handler would be a second one. */
@@ -69,7 +72,11 @@ export class UsageMeter extends BaseCallbackHandler {
       if (!extracted) continue;
       const model = extracted.model ?? this.#modelId;
       const calls = this.#pending.get(sessionId) ?? [];
-      calls.push({ usage: summarizeUsage(extracted.usage, this.#pricing, model), ...(model ? { model } : {}) });
+      calls.push({
+        usage: summarizeUsage(extracted.usage, this.#pricing, model),
+        ...(model ? { model } : {}),
+        ...(this.#connection ? { connection: this.#connection } : {}),
+      });
       this.#pending.set(sessionId, calls);
     }
   }

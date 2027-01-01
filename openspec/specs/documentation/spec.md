@@ -358,6 +358,12 @@ check a code state behind it, and a rubric a grader state. It SHALL carry no mig
 legacy JS cases, and no hook verdict vocabulary (`ok()`, `veto()`, `correct()`, `t.check` and its
 kin) or verdict return shape (a bare `false`, `{ ok: false }`).
 
+The skill SHALL teach the two forms of a `model` declaration. It SHALL teach that a refinement
+generalises: the instruction, rule or check a failure shows to be wrong is changed for every input
+it governs, a single session's or case's values are never written into a workflow, and cases other
+than the failing one show that the change holds. The skeleton SHALL leave `archmax_reset`
+available, and the skill SHALL say when to forbid it.
+
 #### Scenario: Skill produces a schema-valid scaffold
 
 - **WHEN** an agent follows the skill to scaffold a workflow
@@ -440,6 +446,12 @@ kin) or verdict return shape (a bare `false`, `{ ok: false }`).
 
 - **WHEN** nobody has told the author who decides at a human state
 - **THEN** the skill has it ask, rather than write a made-up address
+
+#### Scenario: A failing case is not written into the workflow
+
+- **WHEN** an author asks the skill how to fix a workflow after a session went wrong
+- **THEN** it says to change the rule the failure shows, to add a case with other inputs under the
+  same rule, and never to name the failing input in the instructions
 
 ### Requirement: The skill teaches the wiring API as it is
 

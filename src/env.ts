@@ -5,6 +5,7 @@ import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import { ChatOpenAI, ChatOpenAICompletions } from "@langchain/openai";
 import dotenv from "dotenv";
 import { DEFAULT_PRICING_KEY, type ModelPricing, type PricingTable } from "./core/usage.js";
+import type { ModelSelection } from "./machine/types.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -388,8 +389,19 @@ export type ModelFactory = (
    * keeping the configured endpoint and credentials.
    */
   requested?: string,
+  /**
+   * The same declaration whole: the id, and the model connection and the reasoning
+   * effort where the workflow names them. Present exactly when `requested` is. A
+   * host with several model connections resolves `connection` here; the default
+   * factory has one endpoint, so it applies the effort and no connection.
+   */
+  declared?: ModelSelection,
 ) => BaseChatModel;
 
 /** The default, role-independent model factory: the env-configured `ChatOpenAI`. */
-export const defaultModelFactory: ModelFactory = (_role, env, requested) =>
-  createChatModel(requested === undefined ? env() : { ...env(), model: requested });
+export const defaultModelFactory: ModelFactory = (_role, env, requested, declared) =>
+  createChatModel({
+    ...env(),
+    ...(requested !== undefined ? { model: requested } : {}),
+    ...(declared?.reasoningEffort !== undefined ? { reasoningEffort: declared.reasoningEffort } : {}),
+  });
