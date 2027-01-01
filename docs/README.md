@@ -9,9 +9,10 @@ The look comes from the shared
 [`@archmax-ai/starlight-theme`](https://github.com/archmax-ai/starlight-theme)
 plugin, installed from a pinned Git tag (it is not on npm). Brand values live in
 the theme, never here; `src/styles/custom.css` holds only site-specific rules
-and loads after the theme. To pick up a new theme release, bump the tag in
-`package.json` and run `npm install`. To iterate on the theme locally, point the
-dependency at a sibling checkout with
+and loads after the theme. To pick up a new theme release, install its tag by name:
+`npm install github:archmax-ai/starlight-theme#vX.Y.Z`. Changing the tag in
+`package.json` alone leaves the old release in the lockfile, and so in the build.
+To iterate on the theme locally, point the dependency at a sibling checkout with
 `npm install ../starlight-theme` and revert to a tag before committing.
 
 ```bash
