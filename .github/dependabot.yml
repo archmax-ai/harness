@@ -33,6 +33,12 @@ updates:
     directory: "/docs"
     multi-ecosystem-group: daily
     patterns: ["*"]
+    # The theme is ours and skips the three days: within them Dependabot takes the
+    # release before for the latest and puts a pin on the new one back (#136).
+    cooldown:
+      default-days: 3
+      exclude:
+        - "@archmax-ai/starlight-theme"
     # Starlight moves with archmax-ai/starlight-theme, whose peer range names one
     # Starlight minor (v0.2.0: ^0.42.0), so a new minor fails `npm ci` until the
     # theme accepts it (#85). archmax-ai/automation holds it the same way.

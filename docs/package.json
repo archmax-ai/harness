@@ -11,7 +11,7 @@
     "astro": "astro"
   },
   "dependencies": {
-    "@archmax-ai/starlight-theme": "github:archmax-ai/starlight-theme#v0.1.1",
+    "@archmax-ai/starlight-theme": "github:archmax-ai/starlight-theme#v0.2.0",
     "@astrojs/starlight": "^0.42.11",
     "astro": "^7.5.5",
     "sharp": "^0.35.6",
